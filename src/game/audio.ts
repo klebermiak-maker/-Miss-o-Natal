@@ -9,6 +9,8 @@ export interface FlightAmbienceParams {
   isBoosting: boolean;
   weather: WeatherCondition;
   dt: number;
+  /** 0 (far) .. 1 (at historic landmark) — swells regional Viola Caipira & Cururu instruments */
+  landmarkProximity?: number;
 }
 
 export type SoundtrackMode = 'flight' | 'ducked' | 'off';
@@ -28,6 +30,8 @@ class FestiveAudioEngine {
 
   // Regional Mato Grosso + Christmas Soundtrack Sequencer
   private musicMasterGain: GainNode | null = null;
+  private landmarkRegionalGain: GainNode | null = null;
+  private landmarkProximity = 0;
   private soundtrackMode: SoundtrackMode = 'off';
   private activeTheme: CitySoundtrackTheme = getCitySoundtrackTheme('itauba');
   private schedulerTimer: number | null = null;
@@ -78,6 +82,7 @@ class FestiveAudioEngine {
     if (muted) {
       this.fadeWindOut();
       this.fadeMusicOut();
+      this.fadeLandmarkRegionalOut();
     } else if (this.ctx && this.soundtrackMode !== 'off' && !this.musicMuted) {
       this.startSoundtrackLoop(this.ctx);
       this.applyMusicMasterGain(this.ctx);
@@ -134,6 +139,7 @@ class FestiveAudioEngine {
   public stopSoundtrack() {
     this.soundtrackMode = 'off';
     this.fadeMusicOut();
+    this.fadeLandmarkRegionalOut();
     this.stopSoundtrackScheduler();
   }
 
@@ -144,6 +150,15 @@ class FestiveAudioEngine {
       this.musicMasterGain.connect(ctx.destination);
     }
     return this.musicMasterGain;
+  }
+
+  private ensureLandmarkRegionalBus(ctx: AudioContext): GainNode {
+    if (!this.landmarkRegionalGain) {
+      this.landmarkRegionalGain = ctx.createGain();
+      this.landmarkRegionalGain.gain.value = 0.0001;
+      this.landmarkRegionalGain.connect(ctx.destination);
+    }
+    return this.landmarkRegionalGain;
   }
 
   private applyMusicMasterGain(ctx: AudioContext) {
@@ -157,9 +172,27 @@ class FestiveAudioEngine {
     bus.gain.setTargetAtTime(target, ctx.currentTime, 0.18);
   }
 
+  private applyLandmarkRegionalGain(ctx: AudioContext) {
+    const bus = this.ensureLandmarkRegionalBus(ctx);
+    if (this.muted || this.landmarkProximity <= 0.01) {
+      bus.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.16);
+      return;
+    }
+    const p = Math.max(0, Math.min(1, this.landmarkProximity));
+    // Smooth musical crescendo curve as the sleigh nears the historic Mato Grosso landmark
+    const swell = p * p * 0.55 + p * 0.45;
+    bus.gain.setTargetAtTime(0.04 + swell * 0.84, ctx.currentTime, 0.14);
+  }
+
   private fadeMusicOut() {
     if (!this.ctx || !this.musicMasterGain) return;
     this.musicMasterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.14);
+  }
+
+  private fadeLandmarkRegionalOut() {
+    this.landmarkProximity = 0;
+    if (!this.ctx || !this.landmarkRegionalGain) return;
+    this.landmarkRegionalGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.16);
   }
 
   private stopSoundtrackScheduler() {
@@ -180,12 +213,27 @@ class FestiveAudioEngine {
 
   private scheduleSoundtrackSteps() {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running' || this.muted || this.musicMuted || this.soundtrackMode === 'off') {
+    if (!ctx || ctx.state !== 'running' || this.muted) {
+      return;
+    }
+    const musicActive = !this.musicMuted && this.soundtrackMode !== 'off';
+    const landmarkActive = this.landmarkProximity > 0.015;
+    if (!musicActive && !landmarkActive) {
       return;
     }
     const lookaheadSec = 0.18;
+    if (this.nextStepTime < ctx.currentTime - 0.2) {
+      this.nextStepTime = ctx.currentTime + 0.05;
+    }
     while (this.nextStepTime < ctx.currentTime + lookaheadSec) {
-      this.triggerThemeStep(ctx, this.activeTheme, this.stepIndex, this.nextStepTime);
+      this.triggerThemeStep(
+        ctx,
+        this.activeTheme,
+        this.stepIndex,
+        this.nextStepTime,
+        musicActive,
+        landmarkActive,
+      );
       const stepDur = 60 / this.activeTheme.bpm / this.activeTheme.stepSubdivision;
       this.nextStepTime += stepDur;
       this.stepIndex = (this.stepIndex + 1) % this.activeTheme.violaPattern.length;
@@ -197,33 +245,59 @@ class FestiveAudioEngine {
     theme: CitySoundtrackTheme,
     idx: number,
     time: number,
+    musicActive: boolean,
+    landmarkActive: boolean,
   ) {
-    const bus = this.ensureMusicBus(ctx);
     const stepDur = 60 / theme.bpm / theme.stepSubdivision;
 
-    const violaMidi = theme.violaPattern[idx % theme.violaPattern.length];
-    if (violaMidi !== null) {
-      this.synthViolaDeCocho(ctx, bus, midiToHz(violaMidi), time, stepDur * 1.45);
+    if (musicActive) {
+      const bus = this.ensureMusicBus(ctx);
+
+      const violaMidi = theme.violaPattern[idx % theme.violaPattern.length];
+      if (violaMidi !== null) {
+        this.synthViolaDeCocho(ctx, bus, midiToHz(violaMidi), time, stepDur * 1.45);
+      }
+
+      const bellMidi = theme.bellMelody[idx % theme.bellMelody.length];
+      if (bellMidi !== null) {
+        this.synthChristmasBell(ctx, bus, midiToHz(bellMidi), time, stepDur * 2.1);
+      }
+
+      const bassMidi = theme.bassPattern[idx % theme.bassPattern.length];
+      if (bassMidi !== null) {
+        this.synthWarmBass(ctx, bus, midiToHz(bassMidi), time, stepDur * 2.4);
+      }
+
+      const drumHit = theme.drumPattern[idx % theme.drumPattern.length];
+      if (drumHit > 0) {
+        this.synthMochoDrum(ctx, bus, time, drumHit === 2);
+      }
+
+      const shakerHit = theme.shakerPattern[idx % theme.shakerPattern.length];
+      if (shakerHit > 0) {
+        this.synthGanzaSleigh(ctx, bus, time, shakerHit === 2);
+      }
     }
 
-    const bellMidi = theme.bellMelody[idx % theme.bellMelody.length];
-    if (bellMidi !== null) {
-      this.synthChristmasBell(ctx, bus, midiToHz(bellMidi), time, stepDur * 2.1);
-    }
+    // Proximity-swelled regional Mato Grosso Viola Caipira & Cururu instruments near landmarks
+    if (landmarkActive) {
+      const landmarkBus = this.ensureLandmarkRegionalBus(ctx);
+      const pair = theme.violaCaipiraPonteio[idx % theme.violaCaipiraPonteio.length];
+      if (pair !== null) {
+        this.synthViolaCaipiraPair(
+          ctx,
+          landmarkBus,
+          midiToHz(pair[0]),
+          midiToHz(pair[1]),
+          time,
+          stepDur * 1.75,
+        );
+      }
 
-    const bassMidi = theme.bassPattern[idx % theme.bassPattern.length];
-    if (bassMidi !== null) {
-      this.synthWarmBass(ctx, bus, midiToHz(bassMidi), time, stepDur * 2.4);
-    }
-
-    const drumHit = theme.drumPattern[idx % theme.drumPattern.length];
-    if (drumHit > 0) {
-      this.synthMochoDrum(ctx, bus, time, drumHit === 2);
-    }
-
-    const shakerHit = theme.shakerPattern[idx % theme.shakerPattern.length];
-    if (shakerHit > 0) {
-      this.synthGanzaSleigh(ctx, bus, time, shakerHit === 2);
+      const cururuHit = theme.cururuPattern[idx % theme.cururuPattern.length];
+      if (cururuHit !== 0) {
+        this.synthCururuVoice(ctx, landmarkBus, cururuHit, midiToHz(theme.cururuRootMidi), time);
+      }
     }
   }
 
@@ -379,6 +453,161 @@ class FestiveAudioEngine {
     }
   }
 
+  /**
+   * Bright 10-string Brazilian Viola Caipira double-course ponteio voice
+   * (detuned steel-string unison/octave chorus in parallel thirds or sixths).
+   */
+  private synthViolaCaipiraPair(
+    ctx: AudioContext,
+    bus: GainNode,
+    freqLow: number,
+    freqHigh: number,
+    time: number,
+    dur: number,
+  ) {
+    const notes = [
+      { freq: freqLow, start: time, peak: 0.085 },
+      { freq: freqHigh, start: time + 0.011, peak: 0.095 },
+    ];
+
+    notes.forEach(({ freq, start, peak }) => {
+      // Paired steel strings (Cebolão double-course shimmer)
+      const strA = ctx.createOscillator();
+      const strB = ctx.createOscillator();
+      const octStr = ctx.createOscillator();
+      const bodyFilter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const octGain = ctx.createGain();
+
+      strA.type = 'sawtooth';
+      strA.frequency.setValueAtTime(freq, start);
+      strB.type = 'triangle';
+      strB.frequency.setValueAtTime(freq * 1.0038, start); // ~6.5 cents chorus shimmer
+      octStr.type = 'sine';
+      octStr.frequency.setValueAtTime(freq * 2, start);
+
+      octGain.gain.setValueAtTime(0.28, start);
+      octGain.gain.exponentialRampToValueAtTime(0.01, start + dur * 0.55);
+
+      bodyFilter.type = 'lowpass';
+      bodyFilter.frequency.setValueAtTime(3400, start);
+      bodyFilter.frequency.exponentialRampToValueAtTime(980, start + dur);
+      bodyFilter.Q.value = 2.3;
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      strA.connect(bodyFilter);
+      strB.connect(bodyFilter);
+      octStr.connect(octGain);
+      octGain.connect(bodyFilter);
+      bodyFilter.connect(gain);
+      gain.connect(bus);
+
+      strA.start(start);
+      strB.start(start);
+      octStr.start(start);
+      strA.stop(start + dur + 0.03);
+      strB.stop(start + dur + 0.03);
+      octStr.stop(start + dur + 0.03);
+    });
+  }
+
+  /**
+   * Traditional Mato Grosso Cururu rhythmic instruments:
+   * - hit 1: Notched bamboo Reco-Reco / Ganzá rasping stroke
+   * - hit 2: Resonant Cururu hand-drum (Mocho) call + wooden rim tap
+   * - hit 3: Accented Viola de Cocho chordal Cururu strum + Reco-Reco flourish
+   */
+  private synthCururuVoice(
+    ctx: AudioContext,
+    bus: GainNode,
+    hit: 1 | 2 | 3,
+    rootHz: number,
+    time: number,
+  ) {
+    // Reco-reco multi-tooth bamboo rasp (hits 1 & 3)
+    if (hit === 1 || hit === 3) {
+      const teeth = hit === 3 ? 4 : 3;
+      for (let t = 0; t < teeth; t++) {
+        const hitTime = time + t * 0.022;
+        const src = ctx.createBufferSource();
+        src.buffer = this.getOrCreateNoiseBuffer(ctx);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1950 + t * 420, hitTime);
+        filter.Q.value = 4.2;
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, hitTime);
+        g.gain.exponentialRampToValueAtTime(hit === 3 ? 0.085 : 0.055, hitTime + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, hitTime + 0.028);
+
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(bus);
+        src.start(hitTime, Math.random() * 0.8, 0.038);
+      }
+    }
+
+    // Cururu resonant Mocho drum + wooden rim slap (hits 2 & 3)
+    if (hit === 2 || hit === 3) {
+      const drum = ctx.createOscillator();
+      const dGain = ctx.createGain();
+      drum.type = 'sine';
+      drum.frequency.setValueAtTime(hit === 3 ? 162 : 138, time);
+      drum.frequency.exponentialRampToValueAtTime(68, time + 0.13);
+
+      dGain.gain.setValueAtTime(0.0001, time);
+      dGain.gain.exponentialRampToValueAtTime(hit === 3 ? 0.14 : 0.1, time + 0.006);
+      dGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.15);
+
+      drum.connect(dGain);
+      dGain.connect(bus);
+      drum.start(time);
+      drum.stop(time + 0.17);
+
+      // Crisp wooden rim accent
+      const rim = ctx.createOscillator();
+      const rGain = ctx.createGain();
+      rim.type = 'triangle';
+      rim.frequency.setValueAtTime(920, time);
+      rim.frequency.exponentialRampToValueAtTime(510, time + 0.032);
+      rGain.gain.setValueAtTime(0.0001, time);
+      rGain.gain.exponentialRampToValueAtTime(0.045, time + 0.003);
+      rGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.036);
+      rim.connect(rGain);
+      rGain.connect(bus);
+      rim.start(time);
+      rim.stop(time + 0.045);
+    }
+
+    // Warm hollow Viola de Cocho 3-string Cururu strum on accented beat (hit 3)
+    if (hit === 3) {
+      const chordRatios = [1, 1.5, 2]; // Root, 5th, Octave
+      chordRatios.forEach((ratio, i) => {
+        const tStart = time + i * 0.015;
+        const osc = ctx.createOscillator();
+        const body = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(rootHz * ratio, tStart);
+        body.type = 'bandpass';
+        body.frequency.setValueAtTime(680 + i * 240, tStart);
+        body.Q.value = 1.6;
+        g.gain.setValueAtTime(0.0001, tStart);
+        g.gain.exponentialRampToValueAtTime(0.075, tStart + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, tStart + 0.24);
+        osc.connect(body);
+        body.connect(g);
+        g.connect(bus);
+        osc.start(tStart);
+        osc.stop(tStart + 0.27);
+      });
+    }
+  }
+
   private getOrCreateNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
       return this.noiseBuffer;
@@ -455,20 +684,31 @@ class FestiveAudioEngine {
 
   public stopFlightAmbience() {
     this.fadeWindOut();
+    this.fadeLandmarkRegionalOut();
   }
 
   /**
    * Updates contextual Christmas flight ambience:
    * - Continuous wind timbre & intensity shaped by altitude, speed/boost, and weather
    * - Soft rhythmic sleigh-bell shimmer synchronized with sleigh speed
+   * - Regional Mato Grosso Viola Caipira & Cururu instruments swelling near historic landmarks
    */
   public updateFlightAmbience(params: FlightAmbienceParams) {
     if (this.muted || !params.active) {
       this.fadeWindOut();
+      this.fadeLandmarkRegionalOut();
       return;
     }
     // Only run continuous wind once AudioContext is created & unlocked by user gesture
     if (!this.ctx || this.ctx.state !== 'running') return;
+
+    // Update proximity-reactive regional landmark instruments (Viola Caipira & Cururu)
+    const nextProx = Math.max(0, Math.min(1, params.landmarkProximity ?? 0));
+    this.landmarkProximity = nextProx;
+    if (nextProx > 0.015) {
+      this.startSoundtrackLoop(this.ctx);
+    }
+    this.applyLandmarkRegionalGain(this.ctx);
 
     this.ensureWindGraph(this.ctx);
     if (!this.windFilter || !this.windGain || !this.highWindFilter || !this.highWindGain) return;

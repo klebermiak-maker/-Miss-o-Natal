@@ -11,6 +11,8 @@ import { getBnccCompetencyGuide } from '../data/bnccHelpGuides';
 import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import type { ActiveChallengePayload } from '../types/game';
 import { festiveAudio } from '../game/audio';
+import { buildQuestionNarrationText, stopNarration } from '../game/tts';
+import { NarrationButton } from './NarrationButton';
 import { QuestionInteraction } from './QuestionInteraction';
 
 interface ChallengeModalProps {
@@ -52,7 +54,11 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
     }
   };
 
+  const promptNarrationText = buildQuestionNarrationText(question);
+  const helpNarrationText = `${bnccGuide.conceptTitle}. ${bnccGuide.conceptExplanation} Dica para esta questão: ${question.hint}`;
+
   const handleContinue = () => {
+    stopNarration();
     onResolve({
       correctOnFirstTry: wrongCount === 0,
       attemptsUsed: wrongCount + 1,
@@ -101,9 +107,17 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
 
         {/* Question Body */}
         <div className="p-6 space-y-5">
-          <p className="text-base md:text-lg font-medium text-slate-100 leading-relaxed">
-            {question.prompt}
-          </p>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <p className="text-base md:text-lg font-medium text-slate-100 leading-relaxed">
+              {question.prompt}
+            </p>
+            <NarrationButton
+              text={promptNarrationText}
+              idleLabel="Ouvir enunciado"
+              speakingLabel="Parar áudio"
+              className="self-start"
+            />
+          </div>
 
           {showHelp && !solved && (
             <div className="rounded-xl bg-[#14223d] border border-sky-400/40 p-4 space-y-3">
@@ -112,9 +126,17 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
                   <BookOpen className="w-4 h-4 shrink-0" />
                   <span>{bnccGuide.conceptTitle}</span>
                 </div>
-                <span className="font-mono text-[11px] text-amber-300">
-                  Competência {question.bnccCode}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] text-amber-300">
+                    Competência {question.bnccCode}
+                  </span>
+                  <NarrationButton
+                    text={helpNarrationText}
+                    idleLabel="Ouvir dica"
+                    speakingLabel="Parar"
+                    size="sm"
+                  />
+                </div>
               </div>
 
               <p className="text-sm text-slate-100 leading-relaxed">

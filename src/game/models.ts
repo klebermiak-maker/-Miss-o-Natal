@@ -4,6 +4,7 @@ import type { AvatarConfig, MissionCity, SleighConfig } from '../types/game';
 
 export interface SleighRig {
   group: THREE.Group;
+  reindeerGroups: THREE.Group[];
   reindeerLegs: THREE.Object3D[];
   wingAccentGroup: THREE.Group;
   trailOrigin: THREE.Vector3;
@@ -288,11 +289,13 @@ export function createSleighRig(
   group.add(wingAccentGroup);
 
   // 9. Twin Flying Reindeer harnessed in front
+  const reindeerGroups: THREE.Group[] = [];
   const reindeerLegs: THREE.Object3D[] = [];
   [-0.65, 0.65].forEach((xOffset, idx) => {
     const { deerGroup, legs } = createReindeer(idx === 0);
     deerGroup.position.set(xOffset, 0.45, -4.1);
     group.add(deerGroup);
+    reindeerGroups.push(deerGroup);
     reindeerLegs.push(...legs);
 
     // Golden rein line connecting sleigh dash to reindeer collar
@@ -318,6 +321,7 @@ export function createSleighRig(
 
   return {
     group,
+    reindeerGroups,
     reindeerLegs,
     wingAccentGroup,
     trailOrigin: new THREE.Vector3(0, 0.32, 1.75),

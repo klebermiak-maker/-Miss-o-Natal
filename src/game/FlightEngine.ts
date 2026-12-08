@@ -30,12 +30,14 @@ import {
 import {
   createCollectibleGlyphTexture,
   createContactShadowTexture,
+  createDustMoteTexture,
   createGroundNormalTexture,
   createGroundTexture,
   createRoadNormalTexture,
   createRoadTexture,
   createSkyGradientTexture,
   createSmokePuffTexture,
+  createSnowCrystalTexture,
   createSparkleTexture,
   createWoodNormalTexture,
   createWoodTexture,
@@ -61,10 +63,23 @@ interface FlyingGift {
 // Pre-allocated scratch math helpers for zero-GC per-frame updates
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
+const _vecC = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camLookAt = new THREE.Vector3();
+const _camUp = new THREE.Vector3(0, 1, 0);
+const _runnerLocalL = new THREE.Vector3(-0.92, 0.08, 1.45);
+const _runnerLocalR = new THREE.Vector3(0.92, 0.08, 1.45);
+const _runnerWorldL = new THREE.Vector3();
+const _runnerWorldR = new THREE.Vector3();
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _quat = new THREE.Quaternion();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _colorA = new THREE.Color();
+const _dustBiomeColor = new THREE.Color(0xc89a74);
+const _dustTurboColor = new THREE.Color(0xfbbf24);
+const _snowTurnColor = new THREE.Color(0xf8fafc);
+const _snowTurboColor = new THREE.Color(0xbae6fd);
 const _targetFogColor = new THREE.Color();
 const _cloudyFogTint = new THREE.Color(0x475569);
 const _snowFogTint = new THREE.Color(0x6b87a8);
@@ -75,9 +90,12 @@ const _skyClearTint = new THREE.Color(0xffffff);
 const _skyCloudyTint = new THREE.Color(0x8899ad);
 const _skySnowTint = new THREE.Color(0xb8cde0);
 
-const TRAIL_COUNT = 90;
+const TRAIL_COUNT = 140;
+const TURN_SNOW_COUNT = 220;
+const DUST_COUNT = 180;
 const SNOW_COUNT = 460;
 const WEATHER_CLOUD_COUNT = 26;
+const QUESTION_INTERVAL_MS = 4 * 60 * 1000; // 4-minute interval between questions
 
 interface WeatherCloudSpec {
   ox: number;
@@ -126,6 +144,8 @@ export class FlightEngine {
   private contactShadowTex: THREE.CanvasTexture;
   private sparkleTex: THREE.CanvasTexture;
   private smokePuffTex: THREE.CanvasTexture;
+  private snowCrystalTex: THREE.CanvasTexture;
+  private dustMoteTex: THREE.CanvasTexture;
   private groundTex: THREE.CanvasTexture | null = null;
   private skyTex: THREE.CanvasTexture | null = null;
 
@@ -146,10 +166,27 @@ export class FlightEngine {
   private currentGrade: GradeLevel = 1;
   private knowledgeCollected = 0;
 
-  // Particle systems (trail + dynamic weather snow/fireflies + chimney smoke + cloud canopy)
+  // Particle systems (dual-runner trail + banking snow spray + Cerrado dust/turbo wake + ambient snow + chimney smoke + clouds)
   private trailPoints: THREE.Points;
   private trailPositions: Float32Array;
+  private trailVelocities: Float32Array;
   private trailCursor = 0;
+  private turnSnowPoints: THREE.Points;
+  private turnSnowPositions: Float32Array;
+  private turnSnowVelocities: Float32Array;
+  private turnSnowColors: Float32Array;
+  private turnSnowAges: Float32Array;
+  private turnSnowLives: Float32Array;
+  private turnSnowMix: Float32Array;
+  private turnSnowCursor = 0;
+  private dustPoints: THREE.Points;
+  private dustPositions: Float32Array;
+  private dustVelocities: Float32Array;
+  private dustColors: Float32Array;
+  private dustAges: Float32Array;
+  private dustLives: Float32Array;
+  private dustMix: Float32Array;
+  private dustCursor = 0;
   private snowPoints: THREE.Points;
   private snowPositions: Float32Array;
   private smokePoints: THREE.Points;
@@ -170,9 +207,15 @@ export class FlightEngine {
   private sleighPos = new THREE.Vector3(0, 11, 0);
   private targetX = 0;
   private targetY = 11;
+  private baseSpeedMultiplier = 1.0;
   private currentSpeed = 24;
   private rollAngle = 0;
   private pitchAngle = 0;
+  private yawAngle = 0;
+  private cameraBankAngle = 0;
+  private turnIntensity = 0;
+  private boostBlend = 0;
+  private lateralVelocity = 0;
   private invulnTimer = 0;
   private wobbleTimer = 0;
   private shieldHealth = 100;
@@ -185,6 +228,7 @@ export class FlightEngine {
   private comboCount = 0;
   private missionFinishedTriggered = false;
   private showcaseAngle = 0.55;
+  private nextQuestionAllowedAt = 0;
 
   // Input state
   private keys = new Set<string>();
@@ -272,6 +316,8 @@ export class FlightEngine {
     this.contactShadowTex = createContactShadowTexture();
     this.sparkleTex = createSparkleTexture();
     this.smokePuffTex = createSmokePuffTexture();
+    this.snowCrystalTex = createSnowCrystalTexture();
+    this.dustMoteTex = createDustMoteTexture();
 
     // Sky Dome
     this.skyDome = new THREE.Mesh(
@@ -282,8 +328,12 @@ export class FlightEngine {
 
     this.scene.add(this.worldGroup);
 
-    // Magical trail particle system
+    // Dual-runner magical sparkle trail particle system
     this.trailPositions = new Float32Array(TRAIL_COUNT * 3);
+    this.trailVelocities = new Float32Array(TRAIL_COUNT * 3);
+    for (let i = 0; i < TRAIL_COUNT; i++) {
+      this.trailPositions[i * 3 + 1] = -200;
+    }
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
     const trailMat = new THREE.PointsMaterial({
@@ -298,6 +348,61 @@ export class FlightEngine {
     this.trailPoints = new THREE.Points(trailGeo, trailMat);
     this.trailPoints.frustumCulled = false;
     this.scene.add(this.trailPoints);
+
+    // Sharp-turn snow spray & turbo frost vortex particles (per-vertex fade colors)
+    this.turnSnowPositions = new Float32Array(TURN_SNOW_COUNT * 3);
+    this.turnSnowVelocities = new Float32Array(TURN_SNOW_COUNT * 3);
+    this.turnSnowColors = new Float32Array(TURN_SNOW_COUNT * 3);
+    this.turnSnowAges = new Float32Array(TURN_SNOW_COUNT);
+    this.turnSnowLives = new Float32Array(TURN_SNOW_COUNT);
+    this.turnSnowMix = new Float32Array(TURN_SNOW_COUNT);
+    for (let i = 0; i < TURN_SNOW_COUNT; i++) {
+      this.turnSnowPositions[i * 3 + 1] = -200;
+      this.turnSnowAges[i] = 1;
+      this.turnSnowLives[i] = 1;
+    }
+    const turnSnowGeo = new THREE.BufferGeometry();
+    turnSnowGeo.setAttribute('position', new THREE.BufferAttribute(this.turnSnowPositions, 3));
+    turnSnowGeo.setAttribute('color', new THREE.BufferAttribute(this.turnSnowColors, 3));
+    const turnSnowMat = new THREE.PointsMaterial({
+      size: 1.35,
+      map: this.snowCrystalTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.turnSnowPoints = new THREE.Points(turnSnowGeo, turnSnowMat);
+    this.turnSnowPoints.frustumCulled = false;
+    this.scene.add(this.turnSnowPoints);
+
+    // Sharp-turn Cerrado dust swirls & turbo slipstream plumes
+    this.dustPositions = new Float32Array(DUST_COUNT * 3);
+    this.dustVelocities = new Float32Array(DUST_COUNT * 3);
+    this.dustColors = new Float32Array(DUST_COUNT * 3);
+    this.dustAges = new Float32Array(DUST_COUNT);
+    this.dustLives = new Float32Array(DUST_COUNT);
+    this.dustMix = new Float32Array(DUST_COUNT);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      this.dustPositions[i * 3 + 1] = -200;
+      this.dustAges[i] = 1;
+      this.dustLives[i] = 1;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
+    dustGeo.setAttribute('color', new THREE.BufferAttribute(this.dustColors, 3));
+    const dustMat = new THREE.PointsMaterial({
+      size: 2.35,
+      map: this.dustMoteTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
 
     // Ambient night fireflies / dynamic festive snowfall
     this.snowPositions = new Float32Array(SNOW_COUNT * 3);
@@ -459,6 +564,11 @@ export class FlightEngine {
     this.currentGrade = grade;
   }
 
+  public setBaseSpeedMultiplier(multiplier: number) {
+    this.baseSpeedMultiplier = THREE.MathUtils.clamp(multiplier, 0.5, 1.2);
+    this.emitHud();
+  }
+
   public loadMission(
     mission: MissionCity,
     targetMode: 'showcase' | 'flight' = 'flight',
@@ -491,8 +601,19 @@ export class FlightEngine {
     this.sleighPos.set(0, 11.5, 0);
     this.targetX = 0;
     this.targetY = 11.5;
+    this.currentSpeed = (24 + mission.index * 1.4) * this.baseSpeedMultiplier;
     this.rollAngle = 0;
     this.pitchAngle = 0;
+    this.yawAngle = 0;
+    this.cameraBankAngle = 0;
+    this.turnIntensity = 0;
+    this.boostBlend = 0;
+    this.lateralVelocity = 0;
+    this.camera.up.set(0, 1, 0);
+    this.resetFlightParticles();
+
+    // Adapt regional Cerrado / Amazonia dust tint smoothly from city ground palette
+    _dustBiomeColor.set(mission.groundColor).lerp(_color.setHex(0xd6a77a), 0.62);
 
     // Clear previous world objects
     this.clearWorld();
@@ -962,7 +1083,7 @@ export class FlightEngine {
     // Mark delivered right away so player doesn't double-drop
     this.markHouseDeliveredVisual(targetHouse);
 
-    if (targetHouse.isChallengeHouse) {
+    if (targetHouse.isChallengeHouse && this.canTriggerQuestion()) {
       this.paused = true;
       this.callbacks.onRequestDeliveryChallenge(targetHouse.id, targetHouse.label);
     } else {
@@ -975,6 +1096,18 @@ export class FlightEngine {
 
     this.emitHud();
     return true;
+  }
+
+  private getQuestionCooldownSec(): number {
+    return Math.max(0, Math.ceil((this.nextQuestionAllowedAt - Date.now()) / 1000));
+  }
+
+  private canTriggerQuestion(): boolean {
+    return Date.now() >= this.nextQuestionAllowedAt;
+  }
+
+  private startQuestionCooldown() {
+    this.nextQuestionAllowedAt = Date.now() + QUESTION_INTERVAL_MS;
   }
 
   public queueEnergyDrain(amount: number) {
@@ -1002,6 +1135,7 @@ export class FlightEngine {
     if (house) {
       this.markHouseDeliveredVisual(house);
     }
+    this.startQuestionCooldown();
     this.paused = false;
     this.emitHud();
   }
@@ -1023,6 +1157,7 @@ export class FlightEngine {
     }
     // Gently push sleigh past the portal plane so it doesn't re-trigger
     this.sleighPos.z -= 4.5;
+    this.startQuestionCooldown();
     this.paused = false;
     this.emitHud();
   }
@@ -1093,13 +1228,213 @@ export class FlightEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private resetFlightParticles() {
+    for (let i = 0; i < TRAIL_COUNT; i++) {
+      this.trailPositions[i * 3 + 1] = -200;
+      this.trailVelocities[i * 3] = 0;
+      this.trailVelocities[i * 3 + 1] = 0;
+      this.trailVelocities[i * 3 + 2] = 0;
+    }
+    this.trailPoints.geometry.attributes.position.needsUpdate = true;
+
+    for (let i = 0; i < TURN_SNOW_COUNT; i++) {
+      this.turnSnowPositions[i * 3 + 1] = -200;
+      this.turnSnowAges[i] = 1;
+      this.turnSnowLives[i] = 1;
+      this.turnSnowColors[i * 3] = 0;
+      this.turnSnowColors[i * 3 + 1] = 0;
+      this.turnSnowColors[i * 3 + 2] = 0;
+    }
+    this.turnSnowPoints.geometry.attributes.position.needsUpdate = true;
+    this.turnSnowPoints.geometry.attributes.color.needsUpdate = true;
+
+    for (let i = 0; i < DUST_COUNT; i++) {
+      this.dustPositions[i * 3 + 1] = -200;
+      this.dustAges[i] = 1;
+      this.dustLives[i] = 1;
+      this.dustColors[i * 3] = 0;
+      this.dustColors[i * 3 + 1] = 0;
+      this.dustColors[i * 3 + 2] = 0;
+    }
+    this.dustPoints.geometry.attributes.position.needsUpdate = true;
+    this.dustPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
+  private emitTurnSnowParticle(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    turboMix: number,
+  ) {
+    const idx = this.turnSnowCursor;
+    this.turnSnowCursor = (this.turnSnowCursor + 1) % TURN_SNOW_COUNT;
+    const i3 = idx * 3;
+    this.turnSnowPositions[i3] = x;
+    this.turnSnowPositions[i3 + 1] = y;
+    this.turnSnowPositions[i3 + 2] = z;
+    this.turnSnowVelocities[i3] = vx;
+    this.turnSnowVelocities[i3 + 1] = vy;
+    this.turnSnowVelocities[i3 + 2] = vz;
+    this.turnSnowAges[idx] = 0;
+    this.turnSnowLives[idx] = life;
+    this.turnSnowMix[idx] = turboMix;
+
+    _colorA.copy(_snowTurnColor).lerp(_snowTurboColor, turboMix);
+    this.turnSnowColors[i3] = _colorA.r;
+    this.turnSnowColors[i3 + 1] = _colorA.g;
+    this.turnSnowColors[i3 + 2] = _colorA.b;
+  }
+
+  private emitDustParticle(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    turboMix: number,
+  ) {
+    const idx = this.dustCursor;
+    this.dustCursor = (this.dustCursor + 1) % DUST_COUNT;
+    const i3 = idx * 3;
+    this.dustPositions[i3] = x;
+    this.dustPositions[i3 + 1] = y;
+    this.dustPositions[i3 + 2] = z;
+    this.dustVelocities[i3] = vx;
+    this.dustVelocities[i3 + 1] = vy;
+    this.dustVelocities[i3 + 2] = vz;
+    this.dustAges[idx] = 0;
+    this.dustLives[idx] = life;
+    this.dustMix[idx] = turboMix;
+
+    // Blend regional Cerrado dust with cool mist during snowfall or warm amber during turbo
+    _colorA.copy(_dustBiomeColor);
+    if (this.currentWeather === 'light_snow') {
+      _colorA.lerp(_snowTurnColor, 0.45);
+    }
+    _colorA.lerp(_dustTurboColor, turboMix * 0.55);
+    this.dustColors[i3] = _colorA.r;
+    this.dustColors[i3 + 1] = _colorA.g;
+    this.dustColors[i3 + 2] = _colorA.b;
+  }
+
+  private updateTurnSnowParticles(dt: number) {
+    const drag = Math.exp(-2.1 * dt);
+    const mat = this.turnSnowPoints.material as THREE.PointsMaterial;
+    mat.size = THREE.MathUtils.damp(
+      mat.size,
+      1.25 + this.boostBlend * 0.65 + this.turnIntensity * 0.45,
+      6.0,
+      dt,
+    );
+
+    for (let i = 0; i < TURN_SNOW_COUNT; i++) {
+      const life = this.turnSnowLives[i];
+      if (this.turnSnowAges[i] >= life) continue;
+
+      const nextAge = this.turnSnowAges[i] + dt;
+      this.turnSnowAges[i] = nextAge;
+      const i3 = i * 3;
+
+      if (nextAge >= life) {
+        this.turnSnowPositions[i3 + 1] = -200;
+        this.turnSnowColors[i3] = 0;
+        this.turnSnowColors[i3 + 1] = 0;
+        this.turnSnowColors[i3 + 2] = 0;
+        continue;
+      }
+
+      const swirl = Math.sin(this.elapsed * 9.0 + i * 1.1) * 1.45;
+      this.turnSnowVelocities[i3] = this.turnSnowVelocities[i3] * drag + swirl * dt;
+      this.turnSnowVelocities[i3 + 1] = (this.turnSnowVelocities[i3 + 1] - 2.6 * dt) * drag;
+      this.turnSnowVelocities[i3 + 2] *= drag;
+
+      this.turnSnowPositions[i3] += this.turnSnowVelocities[i3] * dt;
+      this.turnSnowPositions[i3 + 1] += this.turnSnowVelocities[i3 + 1] * dt;
+      this.turnSnowPositions[i3 + 2] += this.turnSnowVelocities[i3 + 2] * dt;
+
+      const t = nextAge / life;
+      const fade = Math.min(1, t * 6.0) * (1 - t) * (1 - t);
+      _colorA.copy(_snowTurnColor).lerp(_snowTurboColor, this.turnSnowMix[i]);
+      this.turnSnowColors[i3] = _colorA.r * fade;
+      this.turnSnowColors[i3 + 1] = _colorA.g * fade;
+      this.turnSnowColors[i3 + 2] = _colorA.b * fade;
+    }
+    this.turnSnowPoints.geometry.attributes.position.needsUpdate = true;
+    this.turnSnowPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
+  private updateDustParticles(dt: number) {
+    const drag = Math.exp(-2.8 * dt);
+    const mat = this.dustPoints.material as THREE.PointsMaterial;
+    mat.size = THREE.MathUtils.damp(
+      mat.size,
+      2.1 + this.boostBlend * 1.35 + this.turnIntensity * 0.9,
+      5.5,
+      dt,
+    );
+    mat.opacity = THREE.MathUtils.damp(
+      mat.opacity,
+      0.34 + this.boostBlend * 0.28 + this.turnIntensity * 0.22,
+      5.0,
+      dt,
+    );
+
+    for (let i = 0; i < DUST_COUNT; i++) {
+      const life = this.dustLives[i];
+      if (this.dustAges[i] >= life) continue;
+
+      const nextAge = this.dustAges[i] + dt;
+      this.dustAges[i] = nextAge;
+      const i3 = i * 3;
+
+      if (nextAge >= life) {
+        this.dustPositions[i3 + 1] = -200;
+        this.dustColors[i3] = 0;
+        this.dustColors[i3 + 1] = 0;
+        this.dustColors[i3 + 2] = 0;
+        continue;
+      }
+
+      const curlX = Math.cos(this.elapsed * 5.2 + i * 0.9) * 1.8;
+      const curlY = 0.65 + Math.sin(this.elapsed * 4.5 + i * 1.3) * 0.7;
+      this.dustVelocities[i3] = this.dustVelocities[i3] * drag + curlX * dt;
+      this.dustVelocities[i3 + 1] = this.dustVelocities[i3 + 1] * drag + curlY * dt;
+      this.dustVelocities[i3 + 2] *= drag;
+
+      this.dustPositions[i3] += this.dustVelocities[i3] * dt;
+      this.dustPositions[i3 + 1] = Math.max(0.6, this.dustPositions[i3 + 1] + this.dustVelocities[i3 + 1] * dt);
+      this.dustPositions[i3 + 2] += this.dustVelocities[i3 + 2] * dt;
+
+      const t = nextAge / life;
+      const fade = Math.min(1, t * 5.0) * (1 - t) * (1 - t);
+      _colorA.copy(_dustBiomeColor);
+      if (this.currentWeather === 'light_snow') {
+        _colorA.lerp(_snowTurnColor, 0.45);
+      }
+      _colorA.lerp(_dustTurboColor, this.dustMix[i] * 0.55);
+      this.dustColors[i3] = _colorA.r * fade;
+      this.dustColors[i3 + 1] = _colorA.g * fade;
+      this.dustColors[i3 + 2] = _colorA.b * fade;
+    }
+    this.dustPoints.geometry.attributes.position.needsUpdate = true;
+    this.dustPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
   private updateScene(dt: number) {
     if (!this.sleighRig) return;
 
-    // Animate reindeer gallop legs smoothly
-    const gallopFreq = this.mode === 'flight' && !this.paused ? 10 : 4.5;
+    // Animate reindeer gallop legs smoothly (faster stride during turbo)
+    const gallopFreq =
+      this.mode === 'flight' && !this.paused ? 10 + this.boostBlend * 5.5 : 4.5;
+    const gallopAmp = 0.48 + this.boostBlend * 0.16;
     this.sleighRig.reindeerLegs.forEach((leg, idx) => {
-      leg.rotation.x = Math.sin(this.elapsed * gallopFreq + idx * 1.45) * 0.48;
+      leg.rotation.x = Math.sin(this.elapsed * gallopFreq + idx * 1.45) * gallopAmp;
     });
 
     // Keep sky dome centered on sleigh
@@ -1114,12 +1449,15 @@ export class FlightEngine {
     this.updateWeather(dt, progressRatio);
 
     // Update weather-reactive sky snow / firefly particles wrapped around sleigh corridor
+    const activeFlight = this.mode === 'flight' && !this.paused;
+    const airSlipZ = activeFlight ? this.boostBlend * 18 : 0;
+    const airCrossX = activeFlight ? -this.lateralVelocity * 0.28 : 0;
     for (let i = 0; i < SNOW_COUNT; i++) {
       const ix = i * 3;
       const sway = Math.sin(this.elapsed * 1.4 + i * 0.7) * 0.45;
-      let sx = this.snowPositions[ix] + (this.weatherWindX + sway) * dt;
+      let sx = this.snowPositions[ix] + (this.weatherWindX + sway + airCrossX) * dt;
       let sy = this.snowPositions[ix + 1] - this.weatherFallSpeed * dt;
-      let sz = this.snowPositions[ix + 2];
+      let sz = this.snowPositions[ix + 2] + airSlipZ * dt;
 
       if (sy < 1.5) {
         sy = 33 + (i % 5);
@@ -1168,7 +1506,11 @@ export class FlightEngine {
       this.showcaseAngle += dt * 0.32;
       const hoverY = 11.5 + Math.sin(this.elapsed * 2.1) * 0.45;
       this.sleighRig.group.position.set(0, hoverY, 0);
+      this.sleighRig.group.rotation.order = 'YXZ';
       this.sleighRig.group.rotation.set(0, 0, Math.sin(this.elapsed * 1.3) * 0.05);
+      this.sleighRig.reindeerGroups.forEach((deer) => {
+        deer.rotation.set(0, 0, 0);
+      });
 
       const radius = 11.8;
       _camTargetPos.set(
@@ -1176,6 +1518,7 @@ export class FlightEngine {
         hoverY + 3.4,
         Math.cos(this.showcaseAngle) * radius - 1.2,
       );
+      this.camera.up.set(0, 1, 0);
       this.camera.position.lerp(_camTargetPos, 1 - Math.exp(-5 * dt));
       _camLookAt.set(0, hoverY + 0.8, -1.2);
       this.camera.lookAt(_camLookAt);
@@ -1224,8 +1567,10 @@ export class FlightEngine {
       this.targetY = THREE.MathUtils.clamp(this.targetY, 6.2, 21);
 
       const lowEnergyFactor = this.sleighEnergy <= 15 ? 0.84 : 1.0;
-      const baseCruiseSpeed = (24 + this.currentMission.index * 1.4) * lowEnergyFactor;
-      const targetSpeed = boostActive ? baseCruiseSpeed + 16 : baseCruiseSpeed;
+      const baseCruiseSpeed =
+        (24 + this.currentMission.index * 1.4) * this.baseSpeedMultiplier * lowEnergyFactor;
+      const boostBonus = 16 * Math.max(0.7, this.baseSpeedMultiplier);
+      const targetSpeed = boostActive ? baseCruiseSpeed + boostBonus : baseCruiseSpeed;
       this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 4.5, dt);
 
       // Subtle visual trail intensification while boosting & dimming when draining/low energy
@@ -1247,27 +1592,187 @@ export class FlightEngine {
 
       const dx = (this.sleighPos.x - prevX) / Math.max(dt, 0.001);
       const dy = (this.sleighPos.y - prevY) / Math.max(dt, 0.001);
-      const desiredRoll = THREE.MathUtils.clamp(-dx * 0.028, -0.42, 0.42);
-      const desiredPitch = THREE.MathUtils.clamp(dy * 0.025, -0.25, 0.25);
+      this.lateralVelocity = dx;
 
-      this.rollAngle = THREE.MathUtils.damp(this.rollAngle, desiredRoll, 7.5, dt);
-      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, desiredPitch, 7.5, dt);
+      // Smooth turbo blend & aerodynamic banking (coordinated roll, yaw & pitch)
+      this.boostBlend = THREE.MathUtils.damp(this.boostBlend, boostActive ? 1 : 0, 5.5, dt);
+      const steerDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+      // Deep responsive banking on sharp turns + nose-into-turn yaw + turbo lift pitch
+      const desiredRoll = THREE.MathUtils.clamp(-dx * 0.036 - steerDir * 0.16, -0.68, 0.68);
+      const desiredYaw = THREE.MathUtils.clamp(-dx * 0.015 - steerDir * 0.06, -0.26, 0.26);
+      const desiredPitch = THREE.MathUtils.clamp(
+        dy * 0.026 + this.boostBlend * 0.065 - Math.abs(this.rollAngle) * 0.085,
+        -0.28,
+        0.3,
+      );
+
+      this.rollAngle = THREE.MathUtils.damp(this.rollAngle, desiredRoll, 7.2, dt);
+      this.yawAngle = THREE.MathUtils.damp(this.yawAngle, desiredYaw, 6.8, dt);
+      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, desiredPitch, 7.2, dt);
+
+      const rawTurnIntensity = THREE.MathUtils.clamp(
+        Math.max(Math.abs(this.rollAngle) / 0.58, Math.abs(dx) / 16.5),
+        0,
+        1,
+      );
+      this.turnIntensity = THREE.MathUtils.damp(this.turnIntensity, rawTurnIntensity, 8.0, dt);
 
       if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
       if (this.wobbleTimer > 0) this.wobbleTimer = Math.max(0, this.wobbleTimer - dt);
 
       const wobble = this.wobbleTimer > 0 ? Math.sin(this.elapsed * 32) * 0.22 * this.wobbleTimer : 0;
-      const bob = Math.sin(this.elapsed * 3.1) * 0.18;
+      const turboRumble = Math.sin(this.elapsed * 46) * 0.042 * this.boostBlend;
+      const bankDip = -Math.abs(this.rollAngle) * 0.28;
+      const bob = Math.sin(this.elapsed * (3.1 + this.boostBlend * 2.2)) * 0.16;
 
-      this.sleighRig.group.position.set(this.sleighPos.x, this.sleighPos.y + bob, this.sleighPos.z);
-      this.sleighRig.group.rotation.set(this.pitchAngle, 0, this.rollAngle + wobble);
+      this.sleighRig.group.position.set(
+        this.sleighPos.x,
+        this.sleighPos.y + bob + bankDip + turboRumble,
+        this.sleighPos.z,
+      );
+      this.sleighRig.group.rotation.order = 'YXZ';
+      this.sleighRig.group.rotation.set(this.pitchAngle, this.yawAngle, this.rollAngle + wobble);
 
-      // Update magical sparkle trail behind sleigh runners
-      this.trailCursor = (this.trailCursor + 1) % TRAIL_COUNT;
-      this.trailPositions[this.trailCursor * 3] = this.sleighPos.x + (Math.random() - 0.5) * 1.4;
-      this.trailPositions[this.trailCursor * 3 + 1] = this.sleighPos.y + 0.35 + (Math.random() - 0.5) * 0.5;
-      this.trailPositions[this.trailCursor * 3 + 2] = this.sleighPos.z + 2.0;
+      // Articulate twin reindeer so they lean ahead into banked curves & surge during turbo
+      this.sleighRig.reindeerGroups.forEach((deer, idx) => {
+        deer.rotation.order = 'YXZ';
+        deer.rotation.z = this.rollAngle * 0.34;
+        deer.rotation.y = this.yawAngle * 0.65;
+        deer.rotation.x =
+          this.boostBlend * 0.09 + Math.sin(this.elapsed * 9.5 + idx * Math.PI) * 0.04;
+      });
+
+      // Dynamic lantern & headlamp intensity boost during turbo
+      this.sleighRig.lanternLight.intensity = 2.4 + this.boostBlend * 1.8;
+      this.sleighRig.headlight.intensity = 5.2 + this.boostBlend * 2.6;
+
+      // Compute exact world-space banked tail positions of left & right runners (zero allocations)
+      _euler.set(this.pitchAngle, this.yawAngle, this.rollAngle + wobble, 'YXZ');
+      _quat.setFromEuler(_euler);
+      _runnerWorldL.copy(_runnerLocalL).applyQuaternion(_quat).add(this.sleighRig.group.position);
+      _runnerWorldR.copy(_runnerLocalR).applyQuaternion(_quat).add(this.sleighRig.group.position);
+
+      // Update dual-runner sparkle trail ribbons with subtle slipstream drift
+      const emitTrailAt = (origin: THREE.Vector3) => {
+        const idx = this.trailCursor;
+        this.trailCursor = (this.trailCursor + 1) % TRAIL_COUNT;
+        const i3 = idx * 3;
+        this.trailPositions[i3] = origin.x + (Math.random() - 0.5) * 0.32;
+        this.trailPositions[i3 + 1] = origin.y + (Math.random() - 0.5) * 0.22;
+        this.trailPositions[i3 + 2] = origin.z + (Math.random() - 0.5) * 0.35;
+        this.trailVelocities[i3] = -dx * 0.14 + (Math.random() - 0.5) * 1.1;
+        this.trailVelocities[i3 + 1] = (Math.random() - 0.4) * 0.9;
+        this.trailVelocities[i3 + 2] = 3.5 + this.boostBlend * 10.5;
+      };
+      emitTrailAt(_runnerWorldL);
+      emitTrailAt(_runnerWorldR);
+
+      for (let i = 0; i < TRAIL_COUNT; i++) {
+        const i3 = i * 3;
+        if (this.trailPositions[i3 + 1] < -100) continue;
+        this.trailPositions[i3] += this.trailVelocities[i3] * dt;
+        this.trailPositions[i3 + 1] += this.trailVelocities[i3 + 1] * dt;
+        this.trailPositions[i3 + 2] += this.trailVelocities[i3 + 2] * dt;
+      }
       this.trailPoints.geometry.attributes.position.needsUpdate = true;
+
+      // Emit realistic centrifugal snow spray during sharp turns & twin frost vortices during turbo
+      const bankSign = this.rollAngle >= 0 ? 1 : -1;
+      if (this.turnIntensity > 0.18) {
+        // Carving rooster-tail bursts from the dipped/outside runner
+        const carveOrigin = this.rollAngle > 0 ? _runnerWorldL : _runnerWorldR;
+        const sprayCount = this.turnIntensity > 0.58 ? 4 : 2;
+        for (let s = 0; s < sprayCount; s++) {
+          const outward = bankSign * (3.5 + this.turnIntensity * 7.5 + Math.random() * 3.5);
+          this.emitTurnSnowParticle(
+            carveOrigin.x + (Math.random() - 0.5) * 0.55,
+            carveOrigin.y + (Math.random() - 0.5) * 0.35,
+            carveOrigin.z + (Math.random() - 0.5) * 0.65,
+            outward,
+            1.6 + Math.random() * 2.8,
+            4.5 + this.currentSpeed * 0.25 + Math.random() * 3.0,
+            0.48 + Math.random() * 0.36,
+            this.boostBlend * 0.45,
+          );
+        }
+      }
+
+      if (this.boostBlend > 0.12) {
+        // Twin high-speed frost vortex plumes off both runners during turbo
+        const turboSnowCount = this.boostBlend > 0.6 ? 3 : 1;
+        for (let s = 0; s < turboSnowCount; s++) {
+          const leftSide = s % 2 === 0;
+          const origin = leftSide ? _runnerWorldL : _runnerWorldR;
+          const sideSign = leftSide ? -1 : 1;
+          this.emitTurnSnowParticle(
+            origin.x + (Math.random() - 0.5) * 0.45,
+            origin.y + 0.15 + (Math.random() - 0.5) * 0.35,
+            origin.z + 0.35,
+            sideSign * (1.8 + Math.random() * 2.8) - dx * 0.18,
+            (Math.random() - 0.35) * 2.6,
+            12.0 + this.boostBlend * 14.0 + Math.random() * 4.5,
+            0.38 + Math.random() * 0.32,
+            0.85,
+          );
+        }
+      }
+
+      // Emit Cerrado dust swirls on sharp turns, low-altitude ground wash, and turbo slipstream wake
+      if (this.turnIntensity > 0.22) {
+        const dustOrigin = this.rollAngle > 0 ? _runnerWorldL : _runnerWorldR;
+        const turnDustCount = this.turnIntensity > 0.6 ? 3 : 1;
+        for (let d = 0; d < turnDustCount; d++) {
+          this.emitDustParticle(
+            dustOrigin.x + (Math.random() - 0.5) * 0.9,
+            dustOrigin.y - 0.2 + (Math.random() - 0.5) * 0.45,
+            dustOrigin.z + 0.4 + Math.random() * 0.6,
+            bankSign * (2.6 + this.turnIntensity * 5.2) + (Math.random() - 0.5) * 1.8,
+            0.8 + Math.random() * 1.9,
+            5.0 + this.currentSpeed * 0.22,
+            0.65 + Math.random() * 0.45,
+            this.boostBlend * 0.4,
+          );
+        }
+
+        // Low-altitude ground-wash dust plume kicked up off Mato Grosso soil/BR-163 during sharp carves
+        if (this.sleighPos.y < 12.5) {
+          const groundProximity = THREE.MathUtils.clamp((12.5 - this.sleighPos.y) / 6.3, 0, 1);
+          if (Math.random() < 0.45 + groundProximity * 0.55) {
+            this.emitDustParticle(
+              this.sleighPos.x + (Math.random() - 0.5) * 2.6,
+              1.1 + Math.random() * 1.2,
+              this.sleighPos.z + 1.5 + Math.random() * 1.5,
+              bankSign * (3.5 + groundProximity * 4.0) + (Math.random() - 0.5) * 2.0,
+              2.2 + groundProximity * 2.8,
+              4.0 + this.currentSpeed * 0.15,
+              0.75 + Math.random() * 0.5,
+              0.1,
+            );
+          }
+        }
+      }
+
+      if (this.boostBlend > 0.1) {
+        // Billowing turbo slipstream dust & golden-warm propulsion wake behind the sleigh
+        const turboDustCount = this.boostBlend > 0.55 ? 3 : 1;
+        for (let d = 0; d < turboDustCount; d++) {
+          _vecC.lerpVectors(_runnerWorldL, _runnerWorldR, Math.random());
+          this.emitDustParticle(
+            _vecC.x + (Math.random() - 0.5) * 1.0,
+            _vecC.y + 0.15 + (Math.random() - 0.5) * 0.5,
+            _vecC.z + 0.65,
+            (Math.random() - 0.5) * 3.8 - dx * 0.15,
+            (Math.random() - 0.4) * 2.2,
+            10.5 + this.boostBlend * 12.5,
+            0.52 + Math.random() * 0.38,
+            0.9,
+          );
+        }
+      }
+
+      this.updateTurnSnowParticles(dt);
+      this.updateDustParticles(dt);
 
       // Update flying gift ballistic arcs
       for (let i = this.flyingGifts.length - 1; i >= 0; i--) {
@@ -1346,9 +1851,11 @@ export class FlightEngine {
         }
       }
 
-      // Update contextual altitude/speed/weather flight wind & sleigh-bell audio
+      // Update contextual altitude/speed/weather flight wind, sleigh bells & landmark regional instruments
       const altitudeNorm = THREE.MathUtils.clamp((this.sleighPos.y - 6.2) / (21 - 6.2), 0, 1);
-      const speedRatio = THREE.MathUtils.clamp((this.currentSpeed - 20) / 28, 0, 1);
+      const speedRatio = THREE.MathUtils.clamp((this.currentSpeed - 12) / 36, 0, 1);
+      const distToLandmark = Math.max(0, this.sleighPos.z - (this.landmarkZ + 14));
+      const landmarkProximity = THREE.MathUtils.clamp(1 - distToLandmark / 230, 0, 1);
       festiveAudio.updateFlightAmbience({
         active: true,
         altitudeNorm,
@@ -1356,6 +1863,7 @@ export class FlightEngine {
         isBoosting: this.isBoosting,
         weather: this.currentWeather,
         dt,
+        landmarkProximity,
       });
 
       // Rotate house beacons
@@ -1363,13 +1871,22 @@ export class FlightEngine {
         h.beaconRing.rotation.z += dt * 1.4;
       }
 
-      // Check Ortografia & Gramática Portals
+      // Check Ortografia & Gramática Portals (respecting 4-minute question interval)
       for (const portal of this.portals) {
         if (!portal.unlocked && Math.abs(this.sleighPos.z - portal.zPosition) < 4.2) {
-          this.paused = true;
-          festiveAudio.stopFlightAmbience();
-          this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
-          this.emitHud();
+          if (this.canTriggerQuestion()) {
+            this.paused = true;
+            festiveAudio.stopFlightAmbience();
+            this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
+            this.emitHud();
+          } else {
+            portal.unlocked = true;
+            portal.barrierMesh.visible = false;
+            this.portalsUnlocked += 1;
+            this.sleighEnergy = Math.min(100, this.sleighEnergy + 12);
+            festiveAudio.playPortalUnlock();
+            this.emitHud();
+          }
           break;
         }
       }
@@ -1389,27 +1906,62 @@ export class FlightEngine {
       festiveAudio.stopFlightAmbience();
     }
 
-    // Damped third-person / cinematic / cockpit camera tracking
+    // Damped third-person / cinematic / cockpit camera tracking with dynamic horizon banking
+    const desiredCamBank =
+      this.cameraMode === 'cockpit'
+        ? this.rollAngle * 0.42
+        : this.cameraMode === 'chase'
+          ? this.rollAngle * 0.22
+          : this.rollAngle * 0.08;
+    this.cameraBankAngle = THREE.MathUtils.damp(this.cameraBankAngle, desiredCamBank, 5.5, dt);
+    _camUp.set(-Math.sin(this.cameraBankAngle), Math.cos(this.cameraBankAngle), 0);
+    this.camera.up.copy(_camUp);
+
+    const turboShakeX = Math.sin(this.elapsed * 52) * 0.045 * this.boostBlend;
+    const turboShakeY = Math.cos(this.elapsed * 44) * 0.035 * this.boostBlend;
+    const bankLagX = -this.rollAngle * 1.55;
+
     if (this.cameraMode === 'chase') {
-      _camTargetPos.set(this.sleighPos.x * 0.72, this.sleighPos.y + 4.8, this.sleighPos.z + 11.8);
-      _camLookAt.set(this.sleighPos.x * 0.85, this.sleighPos.y + 0.6, this.sleighPos.z - 14);
+      _camTargetPos.set(
+        this.sleighPos.x * 0.72 + bankLagX + turboShakeX,
+        this.sleighPos.y + 4.8 - this.boostBlend * 0.25 + turboShakeY,
+        this.sleighPos.z + 11.8 + this.boostBlend * 1.45,
+      );
+      _camLookAt.set(
+        this.sleighPos.x * 0.85 - this.yawAngle * 3.5,
+        this.sleighPos.y + 0.6 + this.pitchAngle * 2.2,
+        this.sleighPos.z - 14,
+      );
     } else if (this.cameraMode === 'cinematic') {
-      _camTargetPos.set(this.sleighPos.x * 0.55 + 7.5, this.sleighPos.y + 6.4, this.sleighPos.z + 14.5);
+      _camTargetPos.set(
+        this.sleighPos.x * 0.55 + 7.5 + bankLagX * 0.6,
+        this.sleighPos.y + 6.4 + turboShakeY,
+        this.sleighPos.z + 14.5 + this.boostBlend * 1.8,
+      );
       _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.4, this.sleighPos.z - 12);
     } else {
       // Cockpit view right behind Santa & Avatar looking over reindeer
-      _camTargetPos.set(this.sleighPos.x, this.sleighPos.y + 2.45, this.sleighPos.z + 1.9);
-      _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.9, this.sleighPos.z - 22);
+      _camTargetPos.set(
+        this.sleighPos.x + turboShakeX * 0.6,
+        this.sleighPos.y + 2.45 + turboShakeY * 0.6,
+        this.sleighPos.z + 1.9 + this.boostBlend * 0.35,
+      );
+      _camLookAt.set(
+        this.sleighPos.x - this.yawAngle * 6.5,
+        this.sleighPos.y + 0.9 + this.pitchAngle * 3.5,
+        this.sleighPos.z - 22,
+      );
     }
 
     const camFactor = 1 - Math.exp(-6.5 * dt);
     this.camera.position.lerp(_camTargetPos, camFactor);
     this.camera.lookAt(_camLookAt);
 
-    // Subtle speed-reactive FOV widening
-    const targetFov = this.currentSpeed > 30 ? 65 : 58;
+    // Dynamic speed & sharp-turn reactive FOV widening
+    const targetFov =
+      58 + this.boostBlend * 10.5 + this.turnIntensity * 2.8 + (this.currentSpeed > 32 ? 2.5 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4.5, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -1565,6 +2117,9 @@ export class FlightEngine {
       }
     }
 
+    const nextQuestionInSec = this.getQuestionCooldownSec();
+    const questionReady = nextQuestionInSec === 0;
+
     let nextHouseCue: FlightHUDState['nextHouseCue'] = null;
     if (closestHouse) {
       const dx = closestHouse.position.x - this.sleighPos.x;
@@ -1576,7 +2131,7 @@ export class FlightEngine {
       nextHouseCue = {
         kind: 'house',
         label: closestHouse.label,
-        isChallenge: closestHouse.isChallengeHouse,
+        isChallenge: closestHouse.isChallengeHouse && questionReady,
         distanceM,
         direction,
         angleDeg,
@@ -1626,7 +2181,7 @@ export class FlightEngine {
       shieldHealth: this.shieldHealth,
       canDropGift: Boolean(nearbyHouse),
       nearbyHouseLabel: nearbyHouse
-        ? nearbyHouse.isChallengeHouse
+        ? nearbyHouse.isChallengeHouse && questionReady
           ? `${nearbyHouse.label} (Desafio BNCC)`
           : nearbyHouse.label
         : null,
@@ -1642,10 +2197,15 @@ export class FlightEngine {
       weatherLabel: WEATHER_LABEL[this.currentWeather],
       knowledgeCollected: this.knowledgeCollected,
       knowledgeTotal: this.collectibles.length,
+      nextQuestionInSec,
     });
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+      return;
+    }
     festiveAudio.unlock();
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       if (this.mode === 'flight' && !this.paused) {
@@ -1698,12 +2258,18 @@ export class FlightEngine {
     this.contactShadowTex.dispose();
     this.sparkleTex.dispose();
     this.smokePuffTex.dispose();
+    this.snowCrystalTex.dispose();
+    this.dustMoteTex.dispose();
     if (this.groundTex) this.groundTex.dispose();
     if (this.skyTex) this.skyTex.dispose();
     this.envRT.dispose();
 
     this.trailPoints.geometry.dispose();
     (this.trailPoints.material as THREE.Material).dispose();
+    this.turnSnowPoints.geometry.dispose();
+    (this.turnSnowPoints.material as THREE.Material).dispose();
+    this.dustPoints.geometry.dispose();
+    (this.dustPoints.material as THREE.Material).dispose();
     this.snowPoints.geometry.dispose();
     (this.snowPoints.material as THREE.Material).dispose();
     this.smokePoints.geometry.dispose();

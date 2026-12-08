@@ -15,7 +15,9 @@ import {
 import { pickQuestionForGrade, shuffleArray } from '../data/bnccQuestions';
 import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import { festiveAudio } from '../game/audio';
+import { buildQuestionNarrationText } from '../game/tts';
 import type { BNCCQuestion, GradeLevel, SubjectArea } from '../types/game';
+import { NarrationButton } from './NarrationButton';
 import { QuestionInteraction } from './QuestionInteraction';
 
 export type QuickQuizTopic = 'matematica' | 'portugues' | 'misto';
@@ -401,9 +403,17 @@ export function QuickQuizPanel({
       <div className="rounded-xl bg-[#131e36] border border-slate-800 p-6 space-y-5">
         <div>
           <p className="text-xs text-slate-400">{currentQuestion.bnccSkill}</p>
-          <h3 className="text-lg md:text-xl font-bold text-slate-50 mt-2 leading-snug">
-            {currentQuestion.prompt}
-          </h3>
+          <div className="mt-2 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <h3 className="text-lg md:text-xl font-bold text-slate-50 leading-snug">
+              {currentQuestion.prompt}
+            </h3>
+            <NarrationButton
+              text={buildQuestionNarrationText(currentQuestion)}
+              idleLabel="Ouvir enunciado"
+              speakingLabel="Parar áudio"
+              className="self-start"
+            />
+          </div>
         </div>
 
         {/* Multi-format interactive answer area */}

@@ -9,6 +9,12 @@ export interface CitySoundtrackTheme {
   bassPattern: Array<number | null>; // MIDI notes
   drumPattern: Array<0 | 1 | 2>; // 0 = rest, 1 = soft mocho, 2 = accented mocho
   shakerPattern: Array<0 | 1 | 2>; // 0 = rest, 1 = ganzá, 2 = sleigh bell + ganzá
+  /** Landmark proximity Viola Caipira double-string ponteio in parallel 3rds/6ths */
+  violaCaipiraPonteio: Array<[number, number] | null>;
+  /** Landmark proximity Cururu percussion & viola de cocho cadence (0=rest, 1=reco-reco, 2=cururu mocho, 3=accented strum+reco) */
+  cururuPattern: Array<0 | 1 | 2 | 3>;
+  /** Root MIDI note for Cururu Viola de Cocho resonant chordal strums */
+  cururuRootMidi: number;
 }
 
 export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
@@ -33,6 +39,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [2, 0, 0, 1, 0, 0, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0],
     shakerPattern: [2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 1],
+    violaCaipiraPonteio: [
+      [67, 71], null, [69, 72], [71, 74], [72, 76], null, [71, 74], [69, 72],
+      [67, 71], null, [66, 69], [67, 71], [69, 74], null, [67, 71], null,
+    ],
+    cururuPattern: [3, 0, 1, 2, 0, 1, 2, 1, 3, 0, 1, 2, 0, 1, 3, 1],
+    cururuRootMidi: 55,
   },
 
   // 2. SINOP — Valsa da Floresta Natalina (3/4 compasso ternário caipira + celesta natalina em Ré Maior)
@@ -56,6 +68,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 1, 0],
     shakerPattern: [2, 0, 1, 0, 2, 0, 2, 0, 1, 0, 2, 0],
+    violaCaipiraPonteio: [
+      [62, 66], null, [64, 67], [66, 69], [69, 74], null,
+      [67, 71], null, [66, 69], [64, 67], [62, 66], null,
+    ],
+    cururuPattern: [3, 0, 1, 2, 1, 0, 3, 0, 1, 2, 1, 1],
+    cururuRootMidi: 50,
   },
 
   // 3. SORRISO — Galope dos Campos Dourados (alegre em Dó Maior, pulsação sertaneja + motivos de sinos)
@@ -79,6 +97,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [2, 0, 1, 0, 2, 0, 1, 1, 2, 0, 1, 0, 2, 0, 1, 0],
     shakerPattern: [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1],
+    violaCaipiraPonteio: [
+      [64, 67], [67, 72], [65, 69], [64, 67], [67, 72], null, [69, 72], [67, 71],
+      [65, 69], [64, 67], [62, 65], [64, 67], [67, 71], null, [64, 67], null,
+    ],
+    cururuPattern: [3, 1, 2, 1, 3, 1, 2, 1, 3, 1, 2, 1, 3, 1, 2, 1],
+    cururuRootMidi: 48,
   },
 
   // 4. NOBRES — Serenata das Águas Cristalinas (Fá Maior, celesta aquática + dedilhado suave de viola)
@@ -102,6 +126,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0],
     shakerPattern: [2, 0, 0, 1, 0, 0, 2, 0, 2, 0, 0, 1, 0, 0, 2, 0],
+    violaCaipiraPonteio: [
+      [65, 69], null, [67, 70], [69, 72], [70, 74], null, [69, 72], null,
+      [67, 70], null, [65, 69], [64, 67], [65, 69], null, [60, 65], null,
+    ],
+    cururuPattern: [3, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 1],
+    cururuRootMidi: 53,
   },
 
   // 5. CHAPADA DOS GUIMARÃES — Ventos dos Paredões (Rasqueado Celeste em Lá Menor / Dó Maior)
@@ -125,6 +155,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [2, 0, 1, 1, 0, 1, 2, 0, 2, 0, 1, 1, 0, 1, 2, 0],
     shakerPattern: [2, 0, 1, 2, 0, 1, 2, 0, 2, 0, 1, 2, 0, 1, 2, 1],
+    violaCaipiraPonteio: [
+      [64, 69], null, [67, 72], [64, 69], [67, 71], [69, 72], [67, 71], null,
+      [65, 69], null, [64, 67], [62, 65], [64, 67], [67, 71], [64, 69], null,
+    ],
+    cururuPattern: [3, 0, 1, 2, 1, 1, 3, 0, 2, 1, 1, 2, 0, 1, 3, 1],
+    cururuRootMidi: 57,
   },
 
   // 6. CUIABÁ — Siriri de Natal em Cuiabá (festivo, vibrante, síncope de Siriri + mocho + ganzá + sinos)
@@ -148,6 +184,12 @@ export const CITY_SOUNDTRACK_THEMES: Record<string, CitySoundtrackTheme> = {
     ],
     drumPattern: [2, 0, 1, 2, 0, 1, 2, 1, 2, 0, 1, 2, 0, 1, 2, 0],
     shakerPattern: [2, 1, 1, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 2, 2],
+    violaCaipiraPonteio: [
+      [67, 71], [71, 74], [74, 79], null, [72, 76], [71, 74], [69, 72], [71, 74],
+      [72, 76], [74, 79], [71, 74], [69, 72], [67, 71], [69, 74], [67, 71], null,
+    ],
+    cururuPattern: [3, 1, 2, 3, 0, 1, 2, 1, 3, 1, 2, 3, 0, 1, 3, 2],
+    cururuRootMidi: 55,
   },
 };
 

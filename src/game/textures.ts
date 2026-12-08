@@ -428,6 +428,81 @@ export function createSmokePuffTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Crisp 6-pointed frosted snow crystal & ice mist sprite for banking snow spray
+ * and high-speed turbo wingtip vortices.
+ */
+export function createSnowCrystalTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+  grad.addColorStop(0.28, 'rgba(224, 242, 254, 0.78)');
+  grad.addColorStop(0.65, 'rgba(186, 230, 253, 0.22)');
+  grad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+
+  // Subtle 6-spoke frost crystal star in the core
+  ctx.save();
+  ctx.translate(32, 32);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -17);
+    ctx.moveTo(0, -10);
+    ctx.lineTo(-4, -14);
+    ctx.moveTo(0, -10);
+    ctx.lineTo(4, -14);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Soft multi-lobe volumetric dust/mist puff sprite for Cerrado turn dust swirls
+ * and turbo slipstream plumes (tinted via per-vertex colors).
+ */
+export function createDustMoteTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+
+  const lobes = [
+    { x: 32, y: 32, r: 24, a: 0.42 },
+    { x: 24, y: 29, r: 16, a: 0.28 },
+    { x: 40, y: 34, r: 15, a: 0.26 },
+    { x: 31, y: 40, r: 14, a: 0.22 },
+  ];
+
+  for (const lobe of lobes) {
+    const grad = ctx.createRadialGradient(lobe.x, lobe.y, 2, lobe.x, lobe.y, lobe.r);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${lobe.a})`);
+    grad.addColorStop(0.55, `rgba(245, 240, 232, ${lobe.a * 0.45})`);
+    grad.addColorStop(1, 'rgba(245, 240, 232, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(lobe.x, lobe.y, lobe.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
  * Generates a crisp 256x256 sRGB medallion emblem texture for floating
  * Knowledge Collectibles (golden letters vs. magical sky-emerald numbers).
  */

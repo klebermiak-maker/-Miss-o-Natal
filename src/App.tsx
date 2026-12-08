@@ -73,6 +73,11 @@ function loadSavedProgress(): PlayerProgress {
           ),
       readTreasureIds: Array.isArray(parsed.readTreasureIds) ? parsed.readTreasureIds : [],
       missionHistory: Array.isArray(parsed.missionHistory) ? parsed.missionHistory : [],
+      sleighSpeedMultiplier:
+        typeof parsed.sleighSpeedMultiplier === 'number' &&
+        Number.isFinite(parsed.sleighSpeedMultiplier)
+          ? Math.max(0.5, Math.min(1.2, parsed.sleighSpeedMultiplier))
+          : 1.0,
     };
   } catch {
     return {
@@ -80,6 +85,7 @@ function loadSavedProgress(): PlayerProgress {
       visitedCityIds: ['itauba'],
       readTreasureIds: [],
       missionHistory: [],
+      sleighSpeedMultiplier: 1.0,
     };
   }
 }
@@ -382,6 +388,7 @@ export default function App() {
     );
 
     engine.setGrade(progressRef.current.grade);
+    engine.setBaseSpeedMultiplier(progressRef.current.sleighSpeedMultiplier ?? 1.0);
     engineRef.current = engine;
     return () => {
       if (knowledgeTimerRef.current !== null) {
@@ -393,7 +400,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep 3D sleigh, avatar & grade synchronized whenever customization or grade changes
+  // Keep 3D sleigh, avatar, grade & default flight speed synchronized
   useEffect(() => {
     engineRef.current?.updateCustomization(progress.sleigh, progress.avatar);
   }, [progress.sleigh, progress.avatar]);
@@ -401,6 +408,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setGrade(progress.grade);
   }, [progress.grade]);
+
+  useEffect(() => {
+    engineRef.current?.setBaseSpeedMultiplier(progress.sleighSpeedMultiplier ?? 1.0);
+  }, [progress.sleighSpeedMultiplier]);
 
   // Switch engine between turntable showcase mode and active flight based on current screen
   useEffect(() => {
@@ -654,6 +665,11 @@ export default function App() {
     setProgress((prev) => ({ ...prev, grade }));
   }, []);
 
+  const handleChangeSleighSpeed = useCallback((multiplier: number) => {
+    const clamped = Math.round(Math.max(0.5, Math.min(1.2, multiplier)) * 100) / 100;
+    setProgress((prev) => ({ ...prev, sleighSpeedMultiplier: clamped }));
+  }, []);
+
   const todayDateKey = getTodayDateKey();
   const claimedDailyTipToday = progress.lastDailyTipClaimDate === todayDateKey;
 
@@ -780,6 +796,7 @@ export default function App() {
             getCitySoundtrackTheme((MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0]).id).title
           }
           isFullscreen={isFullscreen}
+          sleighSpeedMultiplier={progress.sleighSpeedMultiplier ?? 1.0}
           activeKnowledgeFact={activeKnowledgeFact}
           onDismissKnowledgeFact={() => {
             if (knowledgeTimerRef.current !== null) {
@@ -788,6 +805,7 @@ export default function App() {
             }
             setActiveKnowledgeFact(null);
           }}
+          onChangeSleighSpeed={handleChangeSleighSpeed}
           onDropGift={() => engineRef.current?.triggerGiftDrop()}
           onTogglePause={handleTogglePause}
           onCycleCamera={handleCycleCamera}

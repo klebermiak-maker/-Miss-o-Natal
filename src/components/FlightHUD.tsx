@@ -15,6 +15,7 @@ import {
   Clock,
   Cloud,
   Compass,
+  Gauge,
   Gift,
   Globe2,
   KeyRound,
@@ -28,6 +29,7 @@ import {
   Pause,
   Play,
   Route,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   Star,
@@ -61,8 +63,10 @@ interface FlightHUDProps {
   musicMuted: boolean;
   soundtrackTitle: string;
   isFullscreen: boolean;
+  sleighSpeedMultiplier: number;
   activeKnowledgeFact: KnowledgeCollectibleFact | null;
   onDismissKnowledgeFact: () => void;
+  onChangeSleighSpeed: (multiplier: number) => void;
   onDropGift: () => void;
   onTogglePause: () => void;
   onCycleCamera: () => void;
@@ -99,8 +103,10 @@ export function FlightHUD({
   musicMuted,
   soundtrackTitle,
   isFullscreen,
+  sleighSpeedMultiplier,
   activeKnowledgeFact,
   onDismissKnowledgeFact,
+  onChangeSleighSpeed,
   onDropGift,
   onTogglePause,
   onCycleCamera,
@@ -126,6 +132,7 @@ export function FlightHUD({
   };
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [satelliteRadarOpen, setSatelliteRadarOpen] = useState(false);
+  const [flightSettingsOpen, setFlightSettingsOpen] = useState(false);
   const [energyGainFlash, setEnergyGainFlash] = useState<number | null>(null);
   const prevEnergyRef = useRef<number>(hud.sleighEnergy);
 
@@ -140,16 +147,37 @@ export function FlightHUD({
     }
   }, [hud.sleighEnergy]);
 
-  // Keyboard shortcut 'H' to toggle bottom control dock (Zen mode)
+  // Keyboard shortcut 'H' to toggle bottom control dock (Zen mode) & Escape to close flight settings
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' && flightSettingsOpen) {
+        setFlightSettingsOpen(false);
+        return;
+      }
       if (e.code === 'KeyH' && document.activeElement?.tagName !== 'INPUT') {
         setDockCollapsed((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [flightSettingsOpen]);
+
+  const speedPct = Math.round(Math.max(0.5, Math.min(1.2, sleighSpeedMultiplier)) * 100);
+  const estimatedCruiseKmh = Math.round((24 + hud.cityIndex * 1.4) * (speedPct / 100) * 4.8);
+  const speedModeLabel =
+    speedPct <= 65
+      ? 'Suave · mais jovens'
+      : speedPct <= 85
+        ? 'Calmo'
+        : speedPct <= 105
+          ? 'Padrão'
+          : 'Ágil';
+  const speedPresets = [
+    { label: 'Suave', value: 0.6 },
+    { label: 'Calmo', value: 0.8 },
+    { label: 'Padrão', value: 1.0 },
+    { label: 'Ágil', value: 1.2 },
+  ];
 
   const progressPct = Math.round(hud.progressRatio * 100);
   const energyPct = Math.max(0, Math.min(100, Math.round(hud.sleighEnergy)));
@@ -409,6 +437,18 @@ export function FlightHUD({
                 Energia baixa · Entregue presentes para recarregar
               </div>
             )}
+            {(hud.nextQuestionInSec ?? 0) > 0 && (
+              <div className="mt-1.5 pt-1.5 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[10px] text-slate-400 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                  <span>Próxima pergunta</span>
+                </span>
+                <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                  {Math.floor((hud.nextQuestionInSec ?? 0) / 60)}:
+                  {String((hud.nextQuestionInSec ?? 0) % 60).padStart(2, '0')}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -627,6 +667,116 @@ export function FlightHUD({
         </div>
       )}
 
+      {/* Flight Settings Popover (Sleigh Speed Slider for Younger Players + Flight Preferences) */}
+      {flightSettingsOpen && (
+        <div
+          role="dialog"
+          aria-label="Configurações de voo"
+          className="fixed right-4 bottom-24 z-30 w-[min(340px,92vw)] rounded-2xl bg-[#0c1322]/96 border border-slate-700/85 shadow-2xl p-4 pointer-events-auto"
+        >
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
+              <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Configurações de Voo</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFlightSettingsOpen(false)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+              aria-label="Fechar configurações de voo"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <label
+                htmlFor="sleigh-speed-slider"
+                className="inline-flex items-center gap-1.5 font-semibold text-slate-100"
+              >
+                <Gauge className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Velocidade padrão do trenó</span>
+              </label>
+              <span className="font-mono font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                {speedPct}%
+              </span>
+            </div>
+
+            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+              <span>{speedModeLabel}</span>
+              <span className="font-mono tabular-nums text-slate-300">
+                ~{estimatedCruiseKmh} km/h
+              </span>
+            </div>
+
+            <input
+              id="sleigh-speed-slider"
+              type="range"
+              min={50}
+              max={120}
+              step={5}
+              value={speedPct}
+              onChange={(e) => onChangeSleighSpeed(Number(e.target.value) / 100)}
+              aria-label="Velocidade padrão do trenó"
+              aria-valuetext={`${speedPct} por cento, ${speedModeLabel}`}
+              className="mt-2.5 w-full h-2 rounded-lg bg-slate-800 accent-amber-400 cursor-pointer"
+            />
+
+            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400 font-mono tabular-nums">
+              <span>50% Suave</span>
+              <span>100% Padrão</span>
+              <span>120% Ágil</span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-4 gap-1.5">
+              {speedPresets.map((preset) => {
+                const isSelected = Math.abs(speedPct - Math.round(preset.value * 100)) <= 2;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onChangeSleighSpeed(preset.value)}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-amber-500 border-amber-400 text-slate-950'
+                        : 'bg-[#152038] hover:bg-[#1e2d4f] border-slate-700/80 text-slate-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+              Reduza a velocidade para dar mais tempo de reação nos desvios e entregas para jogadores mais jovens.
+            </p>
+          </div>
+
+          <div className="mt-3.5 pt-3 border-t border-slate-800 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onCycleCamera}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span>{CAMERA_LABEL[cameraMode]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <Music
+                className={`w-3.5 h-3.5 shrink-0 ${musicMuted || muted ? 'text-slate-500' : 'text-amber-400'}`}
+              />
+              <span>{musicMuted || muted ? 'Trilha off' : 'Trilha on'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Unified Collapsible Bottom Control Dock */}
       <div
         className={`fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(940px,95vw)] transition-transform duration-200 pointer-events-none ${
@@ -758,7 +908,10 @@ export function FlightHUD({
             {canShowSatelliteRadar && (
               <button
                 type="button"
-                onClick={() => setSatelliteRadarOpen((prev) => !prev)}
+                onClick={() => {
+                  setFlightSettingsOpen(false);
+                  setSatelliteRadarOpen((prev) => !prev);
+                }}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
                   satelliteRadarOpen
                     ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
@@ -798,8 +951,30 @@ export function FlightHUD({
             </button>
           </div>
 
-          {/* Camera, Audio, Pause */}
+          {/* Flight Settings, Camera, Audio, Pause */}
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSatelliteRadarOpen(false);
+                setFlightSettingsOpen((prev) => !prev);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                flightSettingsOpen
+                  ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+                  : speedPct !== 100
+                    ? 'bg-[#152038] hover:bg-[#1e2d4f] border-amber-400/60 text-amber-300'
+                    : 'bg-[#152038] hover:bg-[#1e2d4f] border-slate-700/80 text-slate-300'
+              }`}
+              aria-label="Configurações de voo"
+              aria-expanded={flightSettingsOpen}
+              title={`Configurações de voo · Velocidade ${speedPct}%`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">
+                {speedPct !== 100 ? `${speedPct}%` : 'Voo'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onCycleCamera}

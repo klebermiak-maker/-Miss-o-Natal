@@ -202,6 +202,7 @@ export interface PlayerProgress {
   visitedCityIds?: string[];
   readTreasureIds?: string[];
   missionHistory?: MissionStarRecord[];
+  sleighSpeedMultiplier?: number;
 }
 
 export interface NavigationTargetCue {
@@ -254,6 +255,7 @@ export interface FlightHUDState {
   weatherLabel?: string;
   knowledgeCollected?: number;
   knowledgeTotal?: number;
+  nextQuestionInSec?: number;
 }
 
 export interface ActiveChallengePayload {

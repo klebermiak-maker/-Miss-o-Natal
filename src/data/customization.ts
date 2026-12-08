@@ -224,6 +224,7 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   bestStreak: 0,
   attempts: [],
   unlockedAchievementIds: [],
+  sleighSpeedMultiplier: 1.0,
 };
 
 export function getSleighItem(id: string): SleighUpgradeItem {
