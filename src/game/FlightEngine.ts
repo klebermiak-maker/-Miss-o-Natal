@@ -30,10 +30,14 @@ import {
 import {
   createCollectibleGlyphTexture,
   createContactShadowTexture,
+  createGroundNormalTexture,
   createGroundTexture,
+  createRoadNormalTexture,
   createRoadTexture,
   createSkyGradientTexture,
+  createSmokePuffTexture,
   createSparkleTexture,
+  createWoodNormalTexture,
   createWoodTexture,
 } from './textures';
 
@@ -115,9 +119,13 @@ export class FlightEngine {
   private skyDome: THREE.Mesh;
 
   private woodTex: THREE.CanvasTexture;
+  private woodNormalTex: THREE.CanvasTexture;
   private roadTex: THREE.CanvasTexture;
+  private roadNormalTex: THREE.CanvasTexture;
+  private groundNormalTex: THREE.CanvasTexture;
   private contactShadowTex: THREE.CanvasTexture;
   private sparkleTex: THREE.CanvasTexture;
+  private smokePuffTex: THREE.CanvasTexture;
   private groundTex: THREE.CanvasTexture | null = null;
   private skyTex: THREE.CanvasTexture | null = null;
 
@@ -133,16 +141,20 @@ export class FlightEngine {
   private collectibles: KnowledgeCollectibleEntity[] = [];
   private collectibleTextures: THREE.CanvasTexture[] = [];
   private flyingGifts: FlyingGift[] = [];
+  private riverMaterial: THREE.MeshPhysicalMaterial | null = null;
   private landmarkZ = -480;
   private currentGrade: GradeLevel = 1;
   private knowledgeCollected = 0;
 
-  // Particle systems (trail + dynamic weather snow/fireflies + cloud canopy)
+  // Particle systems (trail + dynamic weather snow/fireflies + chimney smoke + cloud canopy)
   private trailPoints: THREE.Points;
   private trailPositions: Float32Array;
   private trailCursor = 0;
   private snowPoints: THREE.Points;
   private snowPositions: Float32Array;
+  private smokePoints: THREE.Points;
+  private smokePositions: Float32Array;
+  private smokeAges: Float32Array;
   private weatherClouds: THREE.InstancedMesh;
   private weatherCloudMat: THREE.MeshStandardMaterial;
   private weatherCloudSpecs: WeatherCloudSpec[] = [];
@@ -253,13 +265,17 @@ export class FlightEngine {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.woodTex = createWoodTexture(maxAniso);
+    this.woodNormalTex = createWoodNormalTexture(maxAniso);
     this.roadTex = createRoadTexture(maxAniso);
+    this.roadNormalTex = createRoadNormalTexture(maxAniso);
+    this.groundNormalTex = createGroundNormalTexture(maxAniso);
     this.contactShadowTex = createContactShadowTexture();
     this.sparkleTex = createSparkleTexture();
+    this.smokePuffTex = createSmokePuffTexture();
 
     // Sky Dome
     this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(480, 24, 16),
+      new THREE.SphereGeometry(480, 32, 20),
       new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, fog: false }),
     );
     this.scene.add(this.skyDome);
@@ -304,6 +320,28 @@ export class FlightEngine {
     this.snowPoints = new THREE.Points(snowGeo, snowMat);
     this.snowPoints.frustumCulled = false;
     this.scene.add(this.snowPoints);
+
+    // Subtle rising warm chimney smoke wisps from Mato Grosso Christmas houses
+    const smokeCount = 60;
+    this.smokePositions = new Float32Array(smokeCount * 3);
+    this.smokeAges = new Float32Array(smokeCount);
+    for (let i = 0; i < smokeCount; i++) {
+      this.smokeAges[i] = Math.random();
+      this.smokePositions[i * 3 + 1] = -100;
+    }
+    const smokeGeo = new THREE.BufferGeometry();
+    smokeGeo.setAttribute('position', new THREE.BufferAttribute(this.smokePositions, 3));
+    const smokeMat = new THREE.PointsMaterial({
+      size: 2.6,
+      map: this.smokePuffTex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      color: 0xe2e8f0,
+    });
+    this.smokePoints = new THREE.Points(smokeGeo, smokeMat);
+    this.smokePoints.frustumCulled = false;
+    this.scene.add(this.smokePoints);
 
     // Overhead dynamic weather cloud canopy (single InstancedMesh draw call)
     const cloudGeo = new THREE.IcosahedronGeometry(1, 1);
@@ -407,7 +445,12 @@ export class FlightEngine {
       this.scene.remove(this.sleighRig.group);
       this.sleighRig.dispose();
     }
-    this.sleighRig = createSleighRig(this.currentSleighConfig, this.currentAvatarConfig, this.woodTex);
+    this.sleighRig = createSleighRig(
+      this.currentSleighConfig,
+      this.currentAvatarConfig,
+      this.woodTex,
+      this.woodNormalTex,
+    );
     this.sleighRig.group.position.copy(this.sleighPos);
     this.scene.add(this.sleighRig.group);
   }
@@ -475,37 +518,59 @@ export class FlightEngine {
     const routeLen = mission.routeLength;
     this.landmarkZ = -routeLen + 45;
 
-    // Wide extended ground terrain (never boxed in walls; blends seamlessly into horizon fog)
-    const groundGeo = new THREE.PlaneGeometry(520, routeLen + 460);
+    // Sculpted 3D Mato Grosso ground terrain (flat highway corridor + undulating Cerrado / Chapada flanks)
+    const groundWidth = 520;
+    const groundLength = routeLen + 460;
+    const groundCenterZ = -routeLen / 2 - 40;
+    const groundGeo = new THREE.PlaneGeometry(groundWidth, groundLength, 44, 96);
+    groundGeo.rotateX(-Math.PI / 2);
+    const gPos = groundGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < gPos.count; i++) {
+      const vx = gPos.getX(i);
+      const vz = gPos.getZ(i) + groundCenterZ;
+      const h = this.sampleTerrainHeight(vx, vz, mission);
+      gPos.setY(i, h);
+    }
+    groundGeo.computeVertexNormals();
+
     const groundMat = new THREE.MeshStandardMaterial({
       map: this.groundTex,
-      roughness: 0.94,
-      metalness: 0.02,
+      normalMap: this.groundNormalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.92,
+      metalness: 0.03,
     });
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-    groundMesh.rotation.x = -Math.PI / 2;
-    groundMesh.position.set(0, 0, -routeLen / 2 - 40);
+    groundMesh.position.set(0, 0, groundCenterZ);
     groundMesh.receiveShadow = true;
     this.worldGroup.add(groundMesh);
 
-    // BR-163 illuminated Mato Grosso highway ribbon offset by +0.04 on Y to avoid Z-fighting
+    // BR-163 illuminated Mato Grosso highway ribbon offset by +0.05 on Y with asphalt normal map
     const roadMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(14, routeLen + 360),
       new THREE.MeshStandardMaterial({
         map: this.roadTex,
-        roughness: 0.82,
-        metalness: 0.06,
+        normalMap: this.roadNormalTex,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.72,
+        metalness: 0.08,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       }),
     );
     roadMesh.rotation.x = -Math.PI / 2;
-    roadMesh.position.set(0, 0.04, -routeLen / 2 - 20);
+    roadMesh.position.set(0, 0.05, -routeLen / 2 - 20);
     roadMesh.receiveShadow = true;
     this.worldGroup.add(roadMesh);
 
-    // Regional InstancedMesh Flora (Cerrado trees, Ipês-Amarelos, Castanheiras) along both sides
+    // Illuminated BR-163 highway lampposts lining both shoulders
+    this.populateHighwayLampposts(routeLen);
+
+    // Shimmering regional river / lagoon crossing beneath BR-163 bridge span
+    this.populateRiverCrossing(mission, routeLen);
+
+    // Regional InstancedMesh Flora (Cerrado trees, Ipês-Amarelos, Castanheiras) grounded on sculpted terrain
     this.populateRegionalFlora(mission, routeLen);
 
     // Distant horizon hills/mesas for natural outdoor perimeter
@@ -622,8 +687,150 @@ export class FlightEngine {
     this.emitHud();
   }
 
+  /**
+   * Computes smooth sculpted Mato Grosso terrain elevation outside the flat BR-163 corridor.
+   */
+  private sampleTerrainHeight(x: number, z: number, mission: MissionCity): number {
+    const absX = Math.abs(x);
+    if (absX <= 18) return 0;
+
+    // Smooth cubic ramp from corridor edge (18m) into flanking topography
+    const blend = Math.min(1, (absX - 18) / 34);
+    const smoothBlend = blend * blend * (3 - 2 * blend);
+
+    // Gentle valley depression near the river crossing at ~42% of route
+    const riverZ = -mission.routeLength * 0.42;
+    const riverDist = Math.abs(z - riverZ);
+    const riverCut = riverDist < 28 ? Math.cos((riverDist / 28) * (Math.PI / 2)) * 2.2 : 0;
+
+    const waveA = Math.sin(x * 0.032 + z * 0.018) * 3.8;
+    const waveB = Math.cos(x * 0.065 - z * 0.031) * 2.1;
+    const isChapada = mission.id === 'chapada';
+    const isNobres = mission.id === 'nobres';
+
+    const ridgeAmp = isChapada ? 2.4 : isNobres ? 1.55 : 1.05;
+    let rawHeight = (3.4 + waveA + waveB) * ridgeAmp;
+
+    // Flat-topped red sandstone mesa terraces in Chapada dos Guimarães
+    if (isChapada && rawHeight > 9.5) {
+      rawHeight = 9.5 + (rawHeight - 9.5) * 0.22;
+    }
+
+    return Math.max(-0.4, (rawHeight - riverCut) * smoothBlend);
+  }
+
+  private populateHighwayLampposts(routeLen: number) {
+    const step = 36;
+    const pairs = Math.floor((routeLen + 40) / step);
+    const total = pairs * 2;
+    if (total <= 0) return;
+
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.8, 6);
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.45,
+      metalness: 0.78,
+    });
+    const armGeo = new THREE.BoxGeometry(1.7, 0.12, 0.12);
+    const bulbGeo = new THREE.SphereGeometry(0.24, 8, 8);
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.8,
+      roughness: 0.15,
+    });
+    const glowPoolGeo = new THREE.CircleGeometry(3.8, 12);
+    glowPoolGeo.rotateX(-Math.PI / 2);
+    const glowPoolMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.11,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, total);
+    const arms = new THREE.InstancedMesh(armGeo, poleMat, total);
+    const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, total);
+    const pools = new THREE.InstancedMesh(glowPoolGeo, glowPoolMat, total);
+
+    let idx = 0;
+    for (let i = 0; i < pairs; i++) {
+      const z = -18 - i * step;
+      for (const side of [-1, 1]) {
+        const px = side * 8.1;
+        _dummy.position.set(px, 3.4, z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        poles.setMatrixAt(idx, _dummy.matrix);
+
+        _dummy.position.set(px - side * 0.75, 6.72, z);
+        _dummy.updateMatrix();
+        arms.setMatrixAt(idx, _dummy.matrix);
+
+        _dummy.position.set(px - side * 1.48, 6.52, z);
+        _dummy.updateMatrix();
+        bulbs.setMatrixAt(idx, _dummy.matrix);
+
+        _dummy.position.set(px - side * 1.6, 0.08, z);
+        _dummy.updateMatrix();
+        pools.setMatrixAt(idx, _dummy.matrix);
+        idx++;
+      }
+    }
+
+    poles.instanceMatrix.needsUpdate = true;
+    arms.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
+    poles.frustumCulled = false;
+    arms.frustumCulled = false;
+    bulbs.frustumCulled = false;
+    pools.frustumCulled = false;
+
+    this.worldGroup.add(poles, arms, bulbs, pools);
+  }
+
+  private populateRiverCrossing(mission: MissionCity, routeLen: number) {
+    const riverZ = -routeLen * 0.42;
+    const isNobres = mission.id === 'nobres';
+    const waterColor = isNobres ? 0x0ea5e9 : mission.id === 'cuiaba' ? 0x0f766e : 0x1d4ed8;
+
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: waterColor,
+      roughness: 0.12,
+      metalness: 0.32,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      emissive: waterColor,
+      emissiveIntensity: 0.14,
+      transparent: true,
+      opacity: 0.92,
+    });
+    this.riverMaterial = waterMat;
+
+    const riverMesh = new THREE.Mesh(new THREE.PlaneGeometry(360, 26), waterMat);
+    riverMesh.rotation.x = -Math.PI / 2;
+    riverMesh.position.set(0, 0.025, riverZ);
+    this.worldGroup.add(riverMesh);
+
+    // Low concrete bridge guardrails along BR-163 over the river span
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.72,
+      metalness: 0.15,
+    });
+    const railGeo = new THREE.BoxGeometry(0.45, 0.95, 29);
+    [-7.3, 7.3].forEach((rx) => {
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(rx, 0.52, riverZ);
+      this.worldGroup.add(rail);
+    });
+  }
+
   private populateRegionalFlora(mission: MissionCity, routeLen: number) {
-    const count = 170;
+    const count = 190;
     const trunkGeo = new THREE.CylinderGeometry(0.32, 0.55, 4.2, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
     const crownGeo = new THREE.IcosahedronGeometry(2.8, 1);
@@ -634,20 +841,23 @@ export class FlightEngine {
 
     const isChapada = mission.id === 'chapada';
     const isSinop = mission.id === 'sinop';
+    const riverZ = -routeLen * 0.42;
 
     for (let i = 0; i < count; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const x = side * (22 + Math.random() * 115);
-      const z = 25 - Math.random() * (routeLen + 140);
+      let z = 25 - Math.random() * (routeLen + 140);
+      if (Math.abs(z - riverZ) < 16) z -= 22;
       const scale = 0.85 + Math.random() * 0.65;
+      const groundY = this.sampleTerrainHeight(x, z, mission);
 
-      _dummy.position.set(x, 2.1 * scale, z);
+      _dummy.position.set(x, groundY + 2.1 * scale, z);
       _dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
       _dummy.scale.set(scale, scale * (0.9 + Math.random() * 0.35), scale);
       _dummy.updateMatrix();
       trunks.setMatrixAt(i, _dummy.matrix);
 
-      _dummy.position.set(x, 5.2 * scale, z);
+      _dummy.position.set(x, groundY + 5.2 * scale, z);
       _dummy.scale.set(scale * 1.05, scale * 0.9, scale * 1.05);
       _dummy.updateMatrix();
       crowns.setMatrixAt(i, _dummy.matrix);
@@ -705,6 +915,7 @@ export class FlightEngine {
     this.obstacles = [];
     this.portals = [];
     this.collectibles = [];
+    this.riverMaterial = null;
     this.collectibleTextures.forEach((tex) => tex.dispose());
     this.collectibleTextures = [];
     this.flyingGifts.forEach((g) => this.scene.remove(g.mesh));
@@ -928,6 +1139,28 @@ export class FlightEngine {
       this.snowPositions[ix + 2] = sz;
     }
     this.snowPoints.geometry.attributes.position.needsUpdate = true;
+
+    // Gentle moonlit specular shimmer on regional Mato Grosso river crossing
+    if (this.riverMaterial) {
+      this.riverMaterial.emissiveIntensity = 0.14 + Math.sin(this.elapsed * 2.1) * 0.045;
+    }
+
+    // Animate rising warm chimney smoke wisps above Mato Grosso houses (zero allocations)
+    if (this.houses.length > 0) {
+      const smokeCount = this.smokeAges.length;
+      const houseLen = this.houses.length;
+      for (let i = 0; i < smokeCount; i++) {
+        let age = this.smokeAges[i] + dt * 0.28;
+        if (age >= 1) age -= 1;
+        this.smokeAges[i] = age;
+        const house = this.houses[i % houseLen];
+        const driftX = Math.sin(this.elapsed * 0.9 + i * 1.3) * 0.65 * age + this.weatherWindX * 0.18 * age;
+        this.smokePositions[i * 3] = house.position.x + driftX;
+        this.smokePositions[i * 3 + 1] = 5.9 + age * 6.8;
+        this.smokePositions[i * 3 + 2] = house.position.z + Math.cos(this.elapsed * 0.7 + i) * 0.35 * age;
+      }
+      this.smokePoints.geometry.attributes.position.needsUpdate = true;
+    }
 
     if (this.mode === 'showcase') {
       festiveAudio.stopFlightAmbience();
@@ -1269,6 +1502,13 @@ export class FlightEngine {
         2.2,
         dt,
       );
+      const targetHeadlight = targetWeather === 'clear' ? 4.8 : targetWeather === 'cloudy' ? 6.8 : 8.2;
+      this.sleighRig.headlight.intensity = THREE.MathUtils.damp(
+        this.sleighRig.headlight.intensity,
+        targetHeadlight,
+        2.2,
+        dt,
+      );
     }
 
     // Smooth particle appearance & drift physics
@@ -1451,9 +1691,13 @@ export class FlightEngine {
     if (this.sleighRig) this.sleighRig.dispose();
 
     this.woodTex.dispose();
+    this.woodNormalTex.dispose();
     this.roadTex.dispose();
+    this.roadNormalTex.dispose();
+    this.groundNormalTex.dispose();
     this.contactShadowTex.dispose();
     this.sparkleTex.dispose();
+    this.smokePuffTex.dispose();
     if (this.groundTex) this.groundTex.dispose();
     if (this.skyTex) this.skyTex.dispose();
     this.envRT.dispose();
@@ -1462,6 +1706,8 @@ export class FlightEngine {
     (this.trailPoints.material as THREE.Material).dispose();
     this.snowPoints.geometry.dispose();
     (this.snowPoints.material as THREE.Material).dispose();
+    this.smokePoints.geometry.dispose();
+    (this.smokePoints.material as THREE.Material).dispose();
     this.weatherClouds.geometry.dispose();
     this.weatherCloudMat.dispose();
 

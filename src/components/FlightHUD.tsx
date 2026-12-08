@@ -12,9 +12,11 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Cloud,
   Compass,
   Gift,
+  Globe2,
   KeyRound,
   Map as MapIcon,
   Maximize2,
@@ -25,6 +27,7 @@ import {
   Paintbrush,
   Pause,
   Play,
+  Route,
   Snowflake,
   Sparkles,
   Star,
@@ -34,6 +37,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  getLiveLegDistanceInfo,
+  useMatoGrossoMaps,
+} from '../game/matoGrossoRouteContext';
 import type {
   AvatarConfig,
   CameraMode,
@@ -42,6 +49,7 @@ import type {
   KnowledgeCollectibleFact,
 } from '../types/game';
 import { AvatarPreview } from './AvatarPreview';
+import { MatoGrossoGoogleMap } from './MatoGrossoGoogleMap';
 
 interface FlightHUDProps {
   hud: FlightHUDState;
@@ -106,7 +114,18 @@ export function FlightHUD({
   onOpenDashboard,
   onVirtualInput,
 }: FlightHUDProps) {
+  const { hasApiKey, quotaExceeded, routeData, routeError } = useMatoGrossoMaps();
+  const canShowSatelliteRadar = hasApiKey && !quotaExceeded && !routeError;
+  const legDistanceInfo = getLiveLegDistanceInfo(routeData, hud.cityIndex, hud.progressRatio);
+  const formatEta = (mins: number) => {
+    if (mins <= 1) return 'Chegando';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h === 0) return `${m} min`;
+    return m === 0 ? `${h}h` : `${h}h ${m}min`;
+  };
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [satelliteRadarOpen, setSatelliteRadarOpen] = useState(false);
   const [energyGainFlash, setEnergyGainFlash] = useState<number | null>(null);
   const prevEnergyRef = useRef<number>(hud.sleighEnergy);
 
@@ -210,76 +229,100 @@ export function FlightHUD({
           </div>
         </div>
 
-        {/* Top-Center Directional Navigation Guide (Next House & Next Portal) */}
-        {(nextHouse || nextPortal) && (
-          <div className="hidden lg:flex items-center gap-4 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2 text-xs">
-            {nextHouse && (
-              <div className="flex items-center gap-2.5 whitespace-nowrap">
-                <div
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center border shrink-0 ${
-                    nextHouse.isChallenge
-                      ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
-                      : 'bg-sky-500/15 border-sky-400/60 text-sky-300'
-                  }`}
-                >
-                  <Navigation2
-                    className="w-4 h-4 transition-transform duration-150"
-                    style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
-                  />
+        {/* Top-Center: Painel de Bordo BR-163 (Real Google Routes Distance) + Next House/Portal Cues */}
+        <div className="hidden lg:flex flex-col items-center gap-2">
+          {/* Painel de Bordo — Real Distance via BR-163 to Next City */}
+          <div className="pointer-events-auto flex items-center gap-3.5 rounded-xl bg-[#0c1322]/92 border border-amber-400/40 px-4 py-2 text-xs shadow-lg">
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <div className="w-7 h-7 rounded-lg bg-amber-500/15 border border-amber-400/50 flex items-center justify-center shrink-0">
+                <Route className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="leading-tight">
+                <div className="text-[10px] font-medium text-slate-400">
+                  Painel de Bordo · BR-163
                 </div>
-                <div className="leading-tight">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                <div className="font-semibold text-slate-100">
+                  {legDistanceInfo.isFinalCity
+                    ? 'Rumo ao Centro de Cuiabá'
+                    : `Próxima: ${legDistanceInfo.toCityName}`}
+                </div>
+              </div>
+            </div>
+
+            <div className="h-7 w-px bg-slate-700/80" aria-hidden="true" />
+
+            <div className="leading-tight whitespace-nowrap">
+              <div className="text-[10px] text-slate-400">Distância real</div>
+              <div className="font-mono font-bold text-amber-300 tabular-nums text-sm">
+                {legDistanceInfo.remainingKm} km
+                <span className="text-[11px] font-normal text-slate-400 ml-1">
+                  / {legDistanceInfo.totalLegKm} km
+                </span>
+              </div>
+            </div>
+
+            <div className="h-7 w-px bg-slate-700/80" aria-hidden="true" />
+
+            <div className="leading-tight whitespace-nowrap">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                <Clock className="w-3 h-3 text-sky-400" />
+                <span>Tempo est.</span>
+              </div>
+              <div className="font-mono font-semibold text-sky-300 tabular-nums text-xs mt-0.5">
+                {formatEta(legDistanceInfo.remainingMinutes)}
+              </div>
+            </div>
+          </div>
+
+          {/* Compact Directional Navigation Guide (Next House & Next Portal) */}
+          {(nextHouse || nextPortal) && (
+            <div className="flex items-center gap-4 rounded-xl bg-[#0c1322]/88 border border-slate-700/70 px-3.5 py-1.5 text-xs">
+              {nextHouse && (
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <div
+                    className={`w-6 h-6 rounded-md flex items-center justify-center border shrink-0 ${
+                      nextHouse.isChallenge
+                        ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
+                        : 'bg-sky-500/15 border-sky-400/60 text-sky-300'
+                    }`}
+                  >
+                    <Navigation2
+                      className="w-3.5 h-3.5 transition-transform duration-150"
+                      style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-100">
                     <Gift
                       className={`w-3.5 h-3.5 shrink-0 ${
                         nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'
                       }`}
                     />
-                    <span>{nextHouse.isChallenge ? 'Casa BNCC' : 'Casa de Entrega'}</span>
-                    <span className="text-slate-500" aria-hidden="true">
-                      ·
-                    </span>
+                    <span>{nextHouse.isChallenge ? 'Casa BNCC' : 'Entrega'}</span>
+                    <span className="text-slate-500" aria-hidden="true">·</span>
                     <span className="font-mono text-amber-300 tabular-nums">
                       {nextHouse.distanceM} m
                     </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {dirLabel(nextHouse.direction)} · {nextHouse.label}
+                    <span className="text-slate-400">({dirLabel(nextHouse.direction)})</span>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {nextHouse && nextPortal && (
-              <div className="h-7 w-px bg-slate-700/80" aria-hidden="true" />
-            )}
+              {nextHouse && nextPortal && (
+                <div className="h-4 w-px bg-slate-700/80" aria-hidden="true" />
+              )}
 
-            {nextPortal && (
-              <div className="flex items-center gap-2.5 whitespace-nowrap">
-                <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-500/15 border border-rose-400/50 text-rose-300 shrink-0">
-                  <Navigation2
-                    className="w-4 h-4 transition-transform duration-150"
-                    style={{ transform: `rotate(${nextPortal.angleDeg}deg)` }}
-                  />
+              {nextPortal && (
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <KeyRound className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                  <span className="text-[11px] font-medium text-slate-100">Portal BNCC</span>
+                  <span className="font-mono text-[11px] text-rose-300 tabular-nums">
+                    {nextPortal.distanceM} m
+                  </span>
                 </div>
-                <div className="leading-tight">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                    <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span>Portal BNCC</span>
-                    <span className="text-slate-500" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="font-mono text-rose-300 tabular-nums">
-                      {nextPortal.distanceM} m
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {dirLabel(nextPortal.direction)} · Ortografia e Gramática
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Top-Right Compact Counters + Sleigh Boost Energy Gauge */}
         <div className="pointer-events-auto flex flex-col gap-2 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2.5 text-xs font-medium text-slate-200">
@@ -370,27 +413,42 @@ export function FlightHUD({
         </div>
       </div>
 
-      {/* Compact Mobile/Tablet Directional Strip */}
-      {(nextHouse || nextPortal) && !hud.nearbyLandmarkBanner && (
+      {/* Compact Mobile/Tablet BR-163 Distance Strip + Directional Cue */}
+      {!hud.nearbyLandmarkBanner && (
         <div className="lg:hidden flex justify-center px-4">
-          <div className="inline-flex items-center gap-3 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-3.5 py-1.5 text-xs">
+          <div className="inline-flex flex-wrap items-center justify-center gap-2.5 rounded-xl bg-[#0c1322]/92 border border-amber-400/40 px-3.5 py-1.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-slate-100 whitespace-nowrap">
+              <Route className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="text-slate-300">
+                {legDistanceInfo.isFinalCity ? 'Cuiabá' : legDistanceInfo.toCityName}:
+              </span>
+              <span className="font-mono font-bold text-amber-300 tabular-nums">
+                {legDistanceInfo.remainingKm} km
+              </span>
+              <span className="text-slate-500 font-mono text-[11px] tabular-nums">
+                ({formatEta(legDistanceInfo.remainingMinutes)})
+              </span>
+            </span>
             {nextHouse && (
-              <span className="inline-flex items-center gap-1.5 text-slate-100 whitespace-nowrap">
-                <Navigation2
-                  className={`w-3.5 h-3.5 ${nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'}`}
-                  style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
-                />
-                <span>{dirLabel(nextHouse.direction)}</span>
-                <span className="font-mono text-amber-300 tabular-nums">{nextHouse.distanceM} m</span>
-              </span>
+              <>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-slate-100 whitespace-nowrap">
+                  <Navigation2
+                    className={`w-3.5 h-3.5 ${nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'}`}
+                    style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
+                  />
+                  <span className="font-mono text-amber-300 tabular-nums">{nextHouse.distanceM} m</span>
+                </span>
+              </>
             )}
-            {nextHouse && nextPortal && <span className="text-slate-600">/</span>}
             {nextPortal && (
-              <span className="inline-flex items-center gap-1.5 text-slate-200 whitespace-nowrap">
-                <KeyRound className="w-3.5 h-3.5 text-rose-300" />
-                <span>Portal</span>
-                <span className="font-mono text-rose-300 tabular-nums">{nextPortal.distanceM} m</span>
-              </span>
+              <>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-slate-200 whitespace-nowrap">
+                  <KeyRound className="w-3.5 h-3.5 text-rose-300" />
+                  <span className="font-mono text-rose-300 tabular-nums">{nextPortal.distanceM} m</span>
+                </span>
+              </>
             )}
           </div>
         </div>
@@ -443,7 +501,7 @@ export function FlightHUD({
 
       {/* Contextual Landmark Arrival Banner (subtle, non-obstructive top center) */}
       {hud.nearbyLandmarkBanner && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 rounded-xl bg-[#0c1322]/92 border border-amber-400/50 px-4 py-2 text-center">
+        <div className="fixed top-28 lg:top-32 left-1/2 -translate-x-1/2 rounded-xl bg-[#0c1322]/92 border border-amber-400/50 px-4 py-2 text-center">
           <div className="text-[11px] font-medium text-amber-400">Marco Histórico de Mato Grosso</div>
           <div className="text-sm font-bold text-slate-50 whitespace-nowrap">
             {hud.nearbyLandmarkBanner}
@@ -457,7 +515,7 @@ export function FlightHUD({
           role="status"
           aria-live="polite"
           className={`fixed left-1/2 -translate-x-1/2 z-30 w-[min(470px,92vw)] pointer-events-auto rounded-xl bg-[#0c1322]/95 border px-3.5 py-3 shadow-2xl transition-all duration-200 ${
-            hud.nearbyLandmarkBanner ? 'top-36' : 'top-20'
+            hud.nearbyLandmarkBanner ? 'top-44 lg:top-48' : 'top-28 lg:top-32'
           } ${
             activeKnowledgeFact.kind === 'letter'
               ? 'border-amber-400/55'
@@ -534,6 +592,38 @@ export function FlightHUD({
             <Gift className="w-4 h-4" />
             Entregar Presente ({hud.nearbyHouseLabel}) · Espaço
           </button>
+        </div>
+      )}
+
+      {/* Optional Live Google Maps Satellite Radar (bottom-right, compact & non-obstructive) */}
+      {satelliteRadarOpen && canShowSatelliteRadar && (
+        <div className="fixed right-4 bottom-24 z-20 w-[264px] rounded-xl bg-[#0c1322]/94 border border-slate-700/80 shadow-2xl overflow-hidden pointer-events-auto">
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 text-[11px]">
+            <div className="flex items-center gap-1.5 text-amber-300 font-semibold truncate">
+              <Globe2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Satélite · {hud.cityName}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSatelliteRadarOpen(false)}
+              className="p-0.5 rounded text-slate-400 hover:text-white transition-colors"
+              aria-label="Fechar radar satélite"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="w-full h-[168px]">
+            <MatoGrossoGoogleMap
+              mode="flight_radar"
+              mapType="hybrid"
+              activeCityIndex={hud.cityIndex}
+              progressRatio={hud.progressRatio}
+            />
+          </div>
+          <div className="flex items-center justify-between px-3 py-1.5 border-t border-slate-800 text-[10px] font-mono tabular-nums text-slate-300">
+            <span>{hud.speedKmh} km/h · Alt {hud.altitudeM} m</span>
+            <span className="text-amber-300">{progressPct}%</span>
+          </div>
         </div>
       )}
 
@@ -665,6 +755,23 @@ export function FlightHUD({
               <Compass className="w-3.5 h-3.5 text-amber-400" />
               Tesouros MT
             </button>
+            {canShowSatelliteRadar && (
+              <button
+                type="button"
+                onClick={() => setSatelliteRadarOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                  satelliteRadarOpen
+                    ? 'bg-amber-500 border-amber-400 text-slate-950 font-semibold'
+                    : 'bg-[#152038] hover:bg-[#1e2d4f] border-slate-700/80 text-slate-200'
+                }`}
+                title="Alternar radar de satélite real de Mato Grosso"
+              >
+                <Globe2
+                  className={`w-3.5 h-3.5 ${satelliteRadarOpen ? 'text-slate-950' : 'text-emerald-400'}`}
+                />
+                Satélite
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenGarage}

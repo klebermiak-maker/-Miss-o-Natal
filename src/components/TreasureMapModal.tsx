@@ -5,10 +5,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Globe2,
   Landmark,
   Lock,
   Map as MapIcon,
   MapPin,
+  Mountain,
   Play,
   Sparkles,
   Star,
@@ -16,7 +18,9 @@ import {
 } from 'lucide-react';
 import { MATO_GROSSO_MISSIONS } from '../data/missions';
 import { MATO_GROSSO_TREASURES, type TreasureCityArticle } from '../data/treasureMapData';
+import { useMatoGrossoMaps } from '../game/matoGrossoRouteContext';
 import type { MissionCity } from '../types/game';
+import { MatoGrossoGoogleMap } from './MatoGrossoGoogleMap';
 
 interface TreasureMapModalProps {
   unlockedCityIndex: number;
@@ -41,9 +45,21 @@ export function TreasureMapModal({
   onOpenRouteMap,
   onClose,
 }: TreasureMapModalProps) {
+  const { hasApiKey, quotaExceeded, routeData, routeError } = useMatoGrossoMaps();
+  const canShowGoogleMaps = hasApiKey && !quotaExceeded && !routeError;
   const initialCity = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
   const [selectedCityId, setSelectedCityId] = useState<string>(initialCity.id);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [mapViewMode, setMapViewMode] = useState<'hybrid' | 'terrain' | 'illustrated'>(() =>
+    hasApiKey && !quotaExceeded ? 'hybrid' : 'illustrated',
+  );
+
+  // Automatically fall back to Illustrated Atlas if Google Maps demo quota is reached while modal is open
+  useEffect(() => {
+    if (!canShowGoogleMaps && mapViewMode !== 'illustrated') {
+      setMapViewMode('illustrated');
+    }
+  }, [canShowGoogleMaps, mapViewMode]);
 
   // Close with Escape for clean keyboard navigation
   useEffect(() => {
@@ -134,20 +150,87 @@ export function TreasureMapModal({
 
         {/* Main Two-Zone Split: Interactive Treasure Map (Left) + Historical Mini-Article (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch max-h-[82vh] overflow-y-auto lg:overflow-hidden">
-          {/* LEFT ZONE: Stylized Cartographic Treasure Map of Mato Grosso */}
+          {/* LEFT ZONE: Real Google Maps Satellite / Terrain & Illustrated Treasure Map */}
           <div className="lg:col-span-6 xl:col-span-6 p-5 bg-[#0b1324] border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col justify-between">
             <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <p className="text-xs text-slate-300">
-                  Clique em qualquer marco no mapa para abrir o mini-artigo histórico.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div
+                  className="inline-flex items-center rounded-lg bg-[#0f1c33] border border-slate-800 p-0.5 text-xs"
+                  role="tablist"
+                  aria-label="Modo de visualização do mapa"
+                >
+                  {canShowGoogleMaps && (
+                    <>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mapViewMode === 'hybrid'}
+                        onClick={() => setMapViewMode('hybrid')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                          mapViewMode === 'hybrid'
+                            ? 'bg-amber-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Globe2 className="w-3.5 h-3.5" />
+                        Satélite Real
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mapViewMode === 'terrain'}
+                        onClick={() => setMapViewMode('terrain')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                          mapViewMode === 'terrain'
+                            ? 'bg-amber-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Mountain className="w-3.5 h-3.5" />
+                        Relevo
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mapViewMode === 'illustrated'}
+                    onClick={() => setMapViewMode('illustrated')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      mapViewMode === 'illustrated'
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    Atlas Ilustrado
+                  </button>
+                </div>
+
                 <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
-                  BR-163 · 590 km
+                  BR-163 ·{' '}
+                  {routeData && routeData.distanceMeters > 0
+                    ? `${Math.round(routeData.distanceMeters / 1000)} km`
+                    : '590 km'}
                 </span>
               </div>
 
-              {/* Cartographic Map Viewport */}
-              <div className="relative w-full aspect-[500/520] max-h-[540px] mx-auto rounded-xl bg-[#0f1c33] border border-slate-800 overflow-hidden select-none">
+              {/* Map Viewport: Real Google Maps Satellite/Terrain OR Stylized Cartographic SVG */}
+              {mapViewMode !== 'illustrated' && canShowGoogleMaps ? (
+                <div className="relative w-full h-[430px] sm:h-[490px] rounded-xl bg-[#0f1c33] border border-slate-800 overflow-hidden">
+                  <MatoGrossoGoogleMap
+                    mode="treasure_atlas"
+                    mapType={mapViewMode}
+                    selectedCityId={selectedArticle.cityId}
+                    visitedCityIds={visitedCityIds}
+                    completedCityIds={completedCityIds}
+                    readTreasureIds={readTreasureIds}
+                    activeCityIndex={activeCityIndex}
+                    onSelectCity={(cityId) => setSelectedCityId(cityId)}
+                  />
+                </div>
+              ) : (
+                <div className="relative w-full aspect-[500/520] max-h-[520px] mx-auto rounded-xl bg-[#0f1c33] border border-slate-800 overflow-hidden select-none">
                 <svg
                   viewBox="0 0 500 540"
                   className="w-full h-full block"
@@ -409,7 +492,8 @@ export function TreasureMapModal({
                     </button>
                   );
                 })}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Map Legend (unboxed inline text with dual-coded icons, zero static pills) */}

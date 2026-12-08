@@ -15,9 +15,16 @@ import {
 import { pickQuestionForGrade, shuffleArray } from './data/bnccQuestions';
 import { DEFAULT_PROGRESS } from './data/customization';
 import { getTodayDateKey } from './data/dailyTips';
+import { buildBR163DistanceQuestion } from './data/distanceQuestions';
 import { MATO_GROSSO_MISSIONS } from './data/missions';
 import { festiveAudio } from './game/audio';
 import { FlightEngine } from './game/FlightEngine';
+import {
+  getLiveLegDistanceInfo,
+  MatoGrossoMapsProvider,
+  useMatoGrossoMaps,
+  type ResolvedMatoGrossoRoute,
+} from './game/matoGrossoRouteContext';
 import { getCitySoundtrackTheme } from './game/soundtrackThemes';
 import type {
   ActiveChallengePayload,
@@ -77,6 +84,18 @@ function loadSavedProgress(): PlayerProgress {
   }
 }
 
+function RouteDataRefSync({
+  routeDataRef,
+}: {
+  routeDataRef: { current: ResolvedMatoGrossoRoute | null };
+}) {
+  const { routeData } = useMatoGrossoMaps();
+  useEffect(() => {
+    routeDataRef.current = routeData;
+  }, [routeData, routeDataRef]);
+  return null;
+}
+
 export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(loadSavedProgress);
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() =>
@@ -89,7 +108,18 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [gmpQuotaDismissed, setGmpQuotaDismissed] = useState(false);
   const appContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Tier 1 & Tier 2 Demo Key Quota Defense listener
+  useEffect(() => {
+    const onQuotaExceeded = () => {
+      setGmpQuotaExceeded(true);
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   const [hud, setHud] = useState<FlightHUDState>(() => ({
     cityIndex: 0,
@@ -124,6 +154,9 @@ export default function App() {
   const engineRef = useRef<FlightEngine | null>(null);
   const progressRef = useRef<PlayerProgress>(progress);
   const activeCityRef = useRef<MissionCity>(MATO_GROSSO_MISSIONS[activeCityIndex]);
+  const routeDataRef = useRef<ResolvedMatoGrossoRoute | null>(null);
+  const hudProgressRef = useRef<number>(0);
+  const deliveryChallengeCountRef = useRef<number>(0);
   const usedQuestionsRef = useRef<Set<string>>(new Set());
   const deliverySubjectBagRef = useRef<Array<'portugues' | 'matematica' | 'ortografia_gramatica'>>([]);
   const missionStatsRef = useRef<{
@@ -187,6 +220,7 @@ export default function App() {
       progressRef.current.avatar,
       {
         onHudUpdate: (nextHud) => {
+          hudProgressRef.current = nextHud.progressRatio;
           setHud(nextHud);
         },
         onGiftDeliveredDirect: () => {
@@ -216,6 +250,40 @@ export default function App() {
         },
         onRequestDeliveryChallenge: (houseId, houseLabel) => {
           setActiveKnowledgeFact(null);
+          const currentGrade = progressRef.current.grade;
+          const challengeIdx = deliveryChallengeCountRef.current;
+          deliveryChallengeCountRef.current += 1;
+
+          // For 3º, 4º, and 5º ano students, alternate real BR-163 distance & travel-time
+          // challenges grounded in the live Google Maps Routes API data before releasing the gift
+          let distanceQuestion: BNCCQuestion | null = null;
+          if (currentGrade >= 3 && challengeIdx % 2 === 0) {
+            const legInfo = getLiveLegDistanceInfo(
+              routeDataRef.current,
+              activeCityRef.current.index,
+              hudProgressRef.current,
+            );
+            distanceQuestion = buildBR163DistanceQuestion(
+              currentGrade,
+              legInfo,
+              routeDataRef.current,
+              usedQuestionsRef.current,
+            );
+          }
+
+          if (distanceQuestion) {
+            usedQuestionsRef.current.add(distanceQuestion.id);
+            setActiveChallenge({
+              kind: 'delivery',
+              entityId: houseId,
+              question: distanceQuestion,
+              title: `Cálculo de Rota BR-163 · ${houseLabel}`,
+              subtitle:
+                'Resolva o desafio de distância ou tempo de viagem do Painel de Bordo para liberar a entrega!',
+            });
+            return;
+          }
+
           if (deliverySubjectBagRef.current.length === 0) {
             deliverySubjectBagRef.current = shuffleArray([
               'portugues',
@@ -227,7 +295,7 @@ export default function App() {
           }
           const subject = deliverySubjectBagRef.current.pop() || 'portugues';
           const question = pickQuestionForGrade(
-            progressRef.current.grade,
+            currentGrade,
             subject,
             usedQuestionsRef.current,
           );
@@ -422,6 +490,8 @@ export default function App() {
       enterFullscreen();
       setActiveCityIndex(city.index);
       activeCityRef.current = city;
+      deliveryChallengeCountRef.current = 0;
+      hudProgressRef.current = 0;
       missionStatsRef.current = {
         questionsCorrect: 0,
         questionsTotal: 0,
@@ -663,9 +733,38 @@ export default function App() {
   }, []);
 
   return (
-    <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
-      {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
-      <div ref={canvasMountRef} className="fixed inset-0 z-0 w-full h-full" />
+    <MatoGrossoMapsProvider quotaExceeded={gmpQuotaExceeded}>
+      <RouteDataRefSync routeDataRef={routeDataRef} />
+      <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
+        {/* Mandatory Case A Demo Key Quota Defense Warning Banner */}
+        {gmpQuotaExceeded && !gmpQuotaDismissed && (
+          <div
+            role="alert"
+            className="fixed top-0 inset-x-0 z-50 bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-3 shadow-md"
+          >
+            <span>
+              Limite diário da chave de demonstração do Google Maps atingido. O Atlas Ilustrado continua disponível normalmente.{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                Saiba como configurar sua própria chave
+              </a>
+            </span>
+            <button
+              type="button"
+              onClick={() => setGmpQuotaDismissed(true)}
+              className="px-2 py-0.5 rounded border border-amber-300 bg-amber-100 hover:bg-amber-200 text-amber-950 font-medium"
+            >
+              Fechar
+            </button>
+          </div>
+        )}
+
+        {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
+        <div ref={canvasMountRef} className="fixed inset-0 z-0 w-full h-full" />
 
       {/* Active Flight HUD */}
       {activeScreen === 'flight' && !activeChallenge && !missionSummary && (
@@ -819,6 +918,7 @@ export default function App() {
           onDismiss={() => setAchievementQueue((prev) => prev.slice(1))}
         />
       )}
-    </div>
+      </div>
+    </MatoGrossoMapsProvider>
   );
 }

@@ -1,5 +1,6 @@
-import { ArrowRight, BarChart3, Paintbrush, RotateCcw, Star, Trophy } from 'lucide-react';
+import { ArrowRight, BarChart3, MailOpen, Paintbrush, RotateCcw, Star, Trophy } from 'lucide-react';
 import type { MissionSummary } from '../types/game';
+import { CityPostcardStreetView } from './CityPostcardStreetView';
 
 interface MissionSummaryModalProps {
   summary: MissionSummary;
@@ -18,97 +19,118 @@ export function MissionSummaryModal({
   onOpenGarage,
   onOpenDashboard,
 }: MissionSummaryModalProps) {
-  const { city, presentsDelivered, portalsUnlocked, questionsCorrect, questionsTotal, starsEarned, isFinalJourneyComplete } =
-    summary;
+  const {
+    city,
+    presentsDelivered,
+    portalsUnlocked,
+    questionsCorrect,
+    questionsTotal,
+    starsEarned,
+    isFinalJourneyComplete,
+  } = summary;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060b16]/85 overflow-y-auto">
-      <div className="w-full max-w-xl rounded-2xl bg-[#0e172a] border border-amber-400/50 shadow-2xl overflow-hidden my-auto">
-        <div className="px-6 py-6 border-b border-slate-800 text-center space-y-2">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center">
-            <Trophy className="w-6 h-6 text-amber-400" />
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-[#060b16]/88 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="city-postcard-title"
+    >
+      <div className="w-full max-w-3xl rounded-2xl bg-[#0e172a] border border-amber-400/50 shadow-2xl overflow-hidden my-auto">
+        {/* Postcard Arrival Header */}
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center shrink-0">
+              {isFinalJourneyComplete ? (
+                <Trophy className="w-5 h-5 text-amber-400" />
+              ) : (
+                <MailOpen className="w-5 h-5 text-amber-400" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-amber-400 truncate">
+                {isFinalJourneyComplete
+                  ? 'Cartão Postal Final · Trajeto Completo Itaúba → Cuiabá'
+                  : `Cartão Postal 0${city.index + 1}/06 · ${city.regionTag}`}
+              </p>
+              <h2
+                id="city-postcard-title"
+                className="text-xl sm:text-2xl font-bold text-slate-50 truncate"
+              >
+                {isFinalJourneyComplete
+                  ? 'Feliz Natal em Cuiabá! Rota Completa!'
+                  : `Chegada em ${city.name}!`}
+              </h2>
+            </div>
           </div>
-          <p className="text-xs font-medium text-amber-400">
-            {isFinalJourneyComplete
-              ? 'Trajeto Completo · Itaúba até Cuiabá'
-              : `Missão 0${city.index + 1} concluída · ${city.regionTag}`}
-          </p>
-          <h2 className="text-2xl font-bold text-slate-50">
-            {isFinalJourneyComplete
-              ? 'Feliz Natal em Cuiabá! Rota Completa!'
-              : `Chegada em ${city.name}!`}
-          </h2>
-          <p className="text-sm text-slate-300">
-            Marco visitado: <strong className="text-slate-100">{city.landmarkName}</strong>
-          </p>
+
+          <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0">
+            <div className="text-right">
+              <div className="text-[10px] font-sans text-slate-400">Presentes</div>
+              <div className="text-sm font-bold text-slate-100">{presentsDelivered}</div>
+            </div>
+            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div className="text-right">
+              <div className="text-[10px] font-sans text-slate-400">Portais</div>
+              <div className="text-sm font-bold text-emerald-400">{portalsUnlocked}</div>
+            </div>
+            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div className="text-right">
+              <div className="text-[10px] font-sans text-slate-400">Estrelas</div>
+              <div className="text-sm font-bold text-amber-400 inline-flex items-center gap-1">
+                <Star className="w-3.5 h-3.5 fill-amber-400" />+{starsEarned}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="p-6 space-y-5">
-          <p className="text-xs text-slate-300 leading-relaxed bg-[#131e36] border border-slate-800 rounded-xl p-4">
-            {city.historicalNote}
-          </p>
-
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-xl bg-[#131e36] border border-slate-800 p-3.5">
-              <div className="text-xs text-slate-400">Presentes</div>
-              <div className="text-xl font-bold text-slate-50 font-mono tabular-nums mt-1">
-                {presentsDelivered}
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#131e36] border border-slate-800 p-3.5">
-              <div className="text-xs text-slate-400">Portais abertos</div>
-              <div className="text-xl font-bold text-emerald-400 font-mono tabular-nums mt-1">
-                {portalsUnlocked}
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#131e36] border border-slate-800 p-3.5">
-              <div className="text-xs text-slate-400">Estrelas ganhas</div>
-              <div className="text-xl font-bold text-amber-400 font-mono tabular-nums mt-1 inline-flex items-center justify-center gap-1">
-                <Star className="w-4 h-4 fill-amber-400" />+{starsEarned}
-              </div>
-            </div>
-          </div>
+        {/* Postcard Interactive Google Street View / Aerial View + Curiosities */}
+        <div className="p-5 sm:p-6 space-y-5 max-h-[80vh] overflow-y-auto custom-scroll">
+          <CityPostcardStreetView cityId={city.id} cityName={city.name} />
 
           {questionsTotal > 0 && (
             <div className="text-xs text-center text-slate-400 tabular-nums">
-              Acertos de primeira nos desafios BNCC desta etapa: {questionsCorrect} de {questionsTotal}
+              Acertos de primeira nos desafios BNCC desta etapa:{' '}
+              <strong className="text-slate-200">
+                {questionsCorrect} de {questionsTotal}
+              </strong>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={onOpenGarage}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#16233d] hover:bg-[#1e2f52] border border-amber-400/40 text-amber-200 text-sm font-semibold transition-colors whitespace-nowrap"
-            >
-              <Paintbrush className="w-4 h-4" />
-              Customizar Trenó
-            </button>
-            <button
-              type="button"
-              onClick={onOpenDashboard}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#131e36] hover:bg-[#1c2b4a] border border-slate-700 text-slate-200 text-sm font-semibold transition-colors whitespace-nowrap"
-            >
-              <BarChart3 className="w-4 h-4" />
-              Painel BNCC
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={onReplayCity}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Voar novamente
-            </button>
+          {/* Secondary Actions & Next Flight */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-800">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onReplayCity}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-700 text-slate-300 hover:text-white text-xs font-medium transition-colors whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Voar novamente
+              </button>
+              <button
+                type="button"
+                onClick={onOpenGarage}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16233d] hover:bg-[#1e2f52] border border-amber-400/40 text-amber-200 text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <Paintbrush className="w-3.5 h-3.5" />
+                Oficina
+              </button>
+              <button
+                type="button"
+                onClick={onOpenDashboard}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#131e36] hover:bg-[#1c2b4a] border border-slate-700 text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                Painel BNCC
+              </button>
+            </div>
 
             {hasNextCity ? (
               <button
                 type="button"
                 onClick={onNextCity}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors whitespace-nowrap"
               >
                 Próxima Cidade
                 <ArrowRight className="w-4 h-4" />
@@ -117,7 +139,7 @@ export function MissionSummaryModal({
               <button
                 type="button"
                 onClick={onOpenGarage}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors whitespace-nowrap"
               >
                 Usar Estrelas na Oficina
                 <ArrowRight className="w-4 h-4" />

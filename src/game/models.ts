@@ -8,40 +8,51 @@ export interface SleighRig {
   wingAccentGroup: THREE.Group;
   trailOrigin: THREE.Vector3;
   lanternLight: THREE.PointLight;
+  headlight: THREE.SpotLight;
   dispose: () => void;
 }
 
 /**
  * Composite 12+ part flying sleigh with Santa Claus, customized Student Avatar copilot,
- * beveled wooden hull, curved metallic runners, gift sack, upgrade attachments, and twin reindeer.
+ * clearcoated beveled wooden hull, curved brushed metallic runners, headlamp beam, gift sack,
+ * upgrade attachments, and twin reindeer.
  */
 export function createSleighRig(
   sleighConfig: SleighConfig,
   avatarConfig: AvatarConfig,
   woodTexture: THREE.Texture,
+  woodNormalTexture?: THREE.Texture,
 ): SleighRig {
   const group = new THREE.Group();
   const hullItem = getSleighItem(sleighConfig.hullId);
   const runnerItem = getSleighItem(sleighConfig.runnerId);
   const wingItem = getSleighItem(sleighConfig.wingId);
 
-  const hullMat = new THREE.MeshStandardMaterial({
+  const hullMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(hullItem.primaryColor),
     map: woodTexture,
-    roughness: hullItem.roughness ?? 0.35,
-    metalness: hullItem.metalness ?? 0.25,
+    normalMap: woodNormalTexture ?? null,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughness: hullItem.roughness ?? 0.3,
+    metalness: hullItem.metalness ?? 0.22,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.16,
   });
 
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(hullItem.secondaryColor ?? '#F59E0B'),
-    roughness: 0.2,
-    metalness: 0.88,
+    roughness: 0.18,
+    metalness: 0.92,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.12,
   });
 
-  const runnerMat = new THREE.MeshStandardMaterial({
+  const runnerMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(runnerItem.primaryColor),
-    roughness: runnerItem.roughness ?? 0.16,
-    metalness: runnerItem.metalness ?? 0.92,
+    roughness: runnerItem.roughness ?? 0.14,
+    metalness: runnerItem.metalness ?? 0.94,
+    clearcoat: 0.45,
+    anisotropy: 0.65,
   });
 
   const cushionMat = new THREE.MeshStandardMaterial({
@@ -134,24 +145,45 @@ export function createSleighRig(
   group.add(lanternPost);
 
   const lanternGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.16, 12, 12),
+    new THREE.SphereGeometry(0.14, 12, 12),
     new THREE.MeshStandardMaterial({
       color: 0xfff3b0,
       emissive: 0xffb703,
-      emissiveIntensity: 2.2,
-      roughness: 0.15,
+      emissiveIntensity: 2.5,
+      roughness: 0.12,
     }),
   );
   lanternGlow.position.set(0, 1.52, -1.62);
   group.add(lanternGlow);
 
-  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.14, 8), trimMat);
-  lanternCap.position.set(0, 1.68, -1.62);
+  const lanternGlass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.16, 0.26, 12),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xfef3c7,
+      roughness: 0.08,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.36,
+    }),
+  );
+  lanternGlass.position.set(0, 1.52, -1.62);
+  group.add(lanternGlass);
+
+  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.15, 10), trimMat);
+  lanternCap.position.set(0, 1.7, -1.62);
   group.add(lanternCap);
 
-  const lanternLight = new THREE.PointLight(0xffcf6b, 2.2, 16, 1.6);
+  const lanternLight = new THREE.PointLight(0xffcf6b, 2.4, 18, 1.6);
   lanternLight.position.set(0, 1.6, -2.1);
   group.add(lanternLight);
+
+  // Forward SpotLight headlamp beam illuminating BR-163 and rooftops ahead
+  const headlight = new THREE.SpotLight(0xffe9a8, 5.2, 68, Math.PI / 5, 0.58, 1.4);
+  headlight.position.set(0, 1.52, -1.78);
+  headlight.target.position.set(0, -4.5, -24);
+  group.add(headlight);
+  group.add(headlight.target);
 
   // 5. Overflowing Gift Sack (LatheGeometry) & Wrapped Presents in rear bay
   const sackPoints = [
@@ -290,6 +322,7 @@ export function createSleighRig(
     wingAccentGroup,
     trailOrigin: new THREE.Vector3(0, 0.32, 1.75),
     lanternLight,
+    headlight,
     dispose,
   };
 }
