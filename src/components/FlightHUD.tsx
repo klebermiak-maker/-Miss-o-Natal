@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -10,19 +10,23 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Cloud,
   Gift,
   KeyRound,
   Map as MapIcon,
   Maximize2,
   Minimize2,
+  MoonStar,
   Navigation2,
   Paintbrush,
   Pause,
   Play,
+  Snowflake,
   Star,
   User,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import type { AvatarConfig, CameraMode, FlightHUDState, GradeLevel } from '../types/game';
 import { AvatarPreview } from './AvatarPreview';
@@ -44,7 +48,13 @@ interface FlightHUDProps {
   onOpenGarage: () => void;
   onOpenAvatar: () => void;
   onOpenDashboard: () => void;
-  onVirtualInput: (patch: { left?: boolean; right?: boolean; up?: boolean; down?: boolean }) => void;
+  onVirtualInput: (patch: {
+    left?: boolean;
+    right?: boolean;
+    up?: boolean;
+    down?: boolean;
+    boost?: boolean;
+  }) => void;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -73,6 +83,19 @@ export function FlightHUD({
   onVirtualInput,
 }: FlightHUDProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [energyGainFlash, setEnergyGainFlash] = useState<number | null>(null);
+  const prevEnergyRef = useRef<number>(hud.sleighEnergy);
+
+  // Brief feedback indicator when delivering a present recharges sleigh energy
+  useEffect(() => {
+    const delta = hud.sleighEnergy - prevEnergyRef.current;
+    prevEnergyRef.current = hud.sleighEnergy;
+    if (delta >= 8) {
+      setEnergyGainFlash(delta);
+      const timer = window.setTimeout(() => setEnergyGainFlash(null), 1500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hud.sleighEnergy]);
 
   // Keyboard shortcut 'H' to toggle bottom control dock (Zen mode)
   useEffect(() => {
@@ -86,6 +109,13 @@ export function FlightHUD({
   }, []);
 
   const progressPct = Math.round(hud.progressRatio * 100);
+  const energyPct = Math.max(0, Math.min(100, Math.round(hud.sleighEnergy)));
+  const isLowEnergy = energyPct <= 25;
+  const energyBarColor = hud.isBoosting
+    ? 'bg-amber-400'
+    : isLowEnergy
+      ? 'bg-rose-500'
+      : 'bg-sky-400';
   const nextHouse = hud.nextHouseCue;
   const nextPortal = hud.nextPortalCue;
 
@@ -122,6 +152,28 @@ export function FlightHUD({
                 style={{ width: `${Math.max(progressPct, 4)}%` }}
               />
             </div>
+            {hud.weather && (
+              <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-300 whitespace-nowrap">
+                {hud.weather === 'light_snow' ? (
+                  <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                ) : hud.weather === 'cloudy' ? (
+                  <Cloud className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                ) : (
+                  <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                )}
+                <span className="font-medium text-slate-200">
+                  {hud.weatherLabel ?? 'Céu claro'}
+                </span>
+                {hud.weather !== 'clear' && (
+                  <>
+                    <span className="text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-sky-200/85">Visibilidade reduzida</span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -196,21 +248,64 @@ export function FlightHUD({
           </div>
         )}
 
-        {/* Top-Right Compact Counters */}
-        <div className="pointer-events-auto flex items-center gap-4 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2.5 text-xs font-medium text-slate-200">
-          <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
-            <Gift className="w-4 h-4 text-rose-400" />
-            <span className="font-mono font-semibold text-white">
-              {hud.presentsDelivered}/{hud.presentsRequired}
+        {/* Top-Right Compact Counters + Sleigh Boost Energy Gauge */}
+        <div className="pointer-events-auto flex flex-col gap-2 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2.5 text-xs font-medium text-slate-200">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+              <Gift className="w-4 h-4 text-rose-400" />
+              <span className="font-mono font-semibold text-white">
+                {hud.presentsDelivered}/{hud.presentsRequired}
+              </span>
+              <span className="hidden sm:inline text-slate-400">presentes</span>
+            </div>
+            <span className="text-slate-600" aria-hidden="true">
+              /
             </span>
-            <span className="hidden sm:inline text-slate-400">presentes</span>
+            <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+              <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+              <span className="font-mono font-semibold text-amber-300">{stars}</span>
+            </div>
           </div>
-          <span className="text-slate-600" aria-hidden="true">
-            /
-          </span>
-          <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
-            <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-            <span className="font-mono font-semibold text-amber-300">{stars}</span>
+
+          <div className="pt-1.5 border-t border-slate-800/90">
+            <div className="flex items-center justify-between gap-3 text-[11px]">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <Zap
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    hud.isBoosting
+                      ? 'text-amber-400 fill-amber-400'
+                      : isLowEnergy
+                        ? 'text-rose-400'
+                        : 'text-sky-400'
+                  }`}
+                />
+                <span className="text-slate-300 font-medium">
+                  {hud.isBoosting ? 'Impulso ativo' : 'Energia do trenó'}
+                </span>
+                {energyGainFlash !== null && (
+                  <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                    +{energyGainFlash}%
+                  </span>
+                )}
+              </div>
+              <span
+                className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
+                  hud.isBoosting
+                    ? 'text-amber-300'
+                    : isLowEnergy
+                      ? 'text-rose-400'
+                      : 'text-sky-300'
+                }`}
+              >
+                {energyPct}%
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 w-full min-w-[148px] rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${energyBarColor}`}
+                style={{ width: `${energyPct}%` }}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -396,6 +491,26 @@ export function FlightHUD({
             >
               <Gift className="w-3.5 h-3.5" />
               Entregar
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={() => onVirtualInput({ boost: true })}
+              onPointerUp={() => onVirtualInput({ boost: false })}
+              onPointerLeave={() => onVirtualInput({ boost: false })}
+              onPointerCancel={() => onVirtualInput({ boost: false })}
+              disabled={energyPct < 6 && !hud.isBoosting}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                hud.isBoosting
+                  ? 'bg-sky-400 text-slate-950'
+                  : energyPct < 6
+                    ? 'bg-[#11192c] border border-slate-800 text-slate-500 cursor-not-allowed'
+                    : 'bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-sky-300'
+              }`}
+              title="Impulso do trenó (Shift)"
+            >
+              <Zap className={`w-3.5 h-3.5 ${hud.isBoosting ? 'fill-slate-950' : ''}`} />
+              Impulso
             </button>
           </div>
 

@@ -886,8 +886,12 @@ export function createLandmarkModel(type: MissionCity['landmarkType']): THREE.Gr
   return group;
 }
 
+export type ObstacleCollisionMaterial = 'metal' | 'wood' | 'soft';
+
 export interface ObstacleEntity {
   id: string;
+  variant: 'balloon' | 'cloud' | 'drone' | 'rock';
+  collisionMaterial: ObstacleCollisionMaterial;
   group: THREE.Group;
   position: THREE.Vector3;
   baseX: number;
@@ -975,8 +979,13 @@ export function createObstacleModel(
     group.add(warningRing);
   }
 
+  const collisionMaterial: ObstacleCollisionMaterial =
+    variant === 'drone' ? 'metal' : variant === 'cloud' ? 'soft' : 'wood';
+
   return {
     id,
+    variant,
+    collisionMaterial,
     group,
     position: new THREE.Vector3(),
     baseX: 0,

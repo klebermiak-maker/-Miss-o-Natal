@@ -7,6 +7,7 @@ import type {
   FlightHUDState,
   MissionCity,
   SleighConfig,
+  WeatherCondition,
 } from '../types/game';
 import { festiveAudio } from './audio';
 import {
@@ -53,9 +54,44 @@ const _camTargetPos = new THREE.Vector3();
 const _camLookAt = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _targetFogColor = new THREE.Color();
+const _cloudyFogTint = new THREE.Color(0x475569);
+const _snowFogTint = new THREE.Color(0x6b87a8);
+const _clearParticleColor = new THREE.Color(0xfff4c2);
+const _cloudyParticleColor = new THREE.Color(0xcbd5e1);
+const _snowParticleColor = new THREE.Color(0xf8fafc);
+const _skyClearTint = new THREE.Color(0xffffff);
+const _skyCloudyTint = new THREE.Color(0x8899ad);
+const _skySnowTint = new THREE.Color(0xb8cde0);
 
 const TRAIL_COUNT = 90;
-const SNOW_COUNT = 220;
+const SNOW_COUNT = 460;
+const WEATHER_CLOUD_COUNT = 26;
+
+interface WeatherCloudSpec {
+  ox: number;
+  oy: number;
+  oz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  speed: number;
+}
+
+const WEATHER_LABEL: Record<WeatherCondition, string> = {
+  clear: 'Céu claro',
+  cloudy: 'Nublado',
+  light_snow: 'Leve neve',
+};
+
+const WEATHER_BY_CITY: Record<string, [WeatherCondition, WeatherCondition, WeatherCondition]> = {
+  itauba: ['clear', 'cloudy', 'light_snow'],
+  sinop: ['clear', 'light_snow', 'cloudy'],
+  sorriso: ['cloudy', 'light_snow', 'clear'],
+  nobres: ['cloudy', 'clear', 'light_snow'],
+  chapada: ['clear', 'cloudy', 'light_snow'],
+  cuiaba: ['cloudy', 'light_snow', 'clear'],
+};
 
 export class FlightEngine {
   private container: HTMLElement;
@@ -90,12 +126,19 @@ export class FlightEngine {
   private flyingGifts: FlyingGift[] = [];
   private landmarkZ = -480;
 
-  // Particle systems (trail + festive sky snow/fireflies)
+  // Particle systems (trail + dynamic weather snow/fireflies + cloud canopy)
   private trailPoints: THREE.Points;
   private trailPositions: Float32Array;
   private trailCursor = 0;
   private snowPoints: THREE.Points;
   private snowPositions: Float32Array;
+  private weatherClouds: THREE.InstancedMesh;
+  private weatherCloudMat: THREE.MeshStandardMaterial;
+  private weatherCloudSpecs: WeatherCloudSpec[] = [];
+  private baseFogColor = new THREE.Color(0x1b2b4a);
+  private currentWeather: WeatherCondition = 'clear';
+  private weatherFallSpeed = 1.6;
+  private weatherWindX = 0.3;
 
   // Flight kinematics
   private mode: 'showcase' | 'flight' = 'showcase';
@@ -110,6 +153,8 @@ export class FlightEngine {
   private invulnTimer = 0;
   private wobbleTimer = 0;
   private shieldHealth = 100;
+  private sleighEnergy = 100;
+  private isBoosting = false;
   private presentsDelivered = 0;
   private portalsUnlocked = 0;
   private comboCount = 0;
@@ -225,27 +270,59 @@ export class FlightEngine {
     this.trailPoints.frustumCulled = false;
     this.scene.add(this.trailPoints);
 
-    // Ambient night fireflies / magical snow sparkles
+    // Ambient night fireflies / dynamic festive snowfall
     this.snowPositions = new Float32Array(SNOW_COUNT * 3);
     for (let i = 0; i < SNOW_COUNT; i++) {
-      this.snowPositions[i * 3] = (Math.random() - 0.5) * 90;
-      this.snowPositions[i * 3 + 1] = 2 + Math.random() * 34;
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 96;
+      this.snowPositions[i * 3 + 1] = 1.5 + Math.random() * 34;
       this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 120;
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
     const snowMat = new THREE.PointsMaterial({
-      size: 0.62,
+      size: 0.55,
       map: this.sparkleTex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.45,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      color: 0xfff8dc,
+      color: 0xfff4c2,
     });
     this.snowPoints = new THREE.Points(snowGeo, snowMat);
     this.snowPoints.frustumCulled = false;
     this.scene.add(this.snowPoints);
+
+    // Overhead dynamic weather cloud canopy (single InstancedMesh draw call)
+    const cloudGeo = new THREE.IcosahedronGeometry(1, 1);
+    this.weatherCloudMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.96,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.weatherClouds = new THREE.InstancedMesh(cloudGeo, this.weatherCloudMat, WEATHER_CLOUD_COUNT);
+    this.weatherClouds.frustumCulled = false;
+    for (let i = 0; i < WEATHER_CLOUD_COUNT; i++) {
+      const spec: WeatherCloudSpec = {
+        ox: (Math.random() - 0.5) * 110,
+        oy: 19 + Math.random() * 14,
+        oz: -115 + (i / WEATHER_CLOUD_COUNT) * 140 + (Math.random() - 0.5) * 10,
+        sx: 7 + Math.random() * 9,
+        sy: 2.2 + Math.random() * 2.2,
+        sz: 6 + Math.random() * 8,
+        speed: 0.9 + Math.random() * 1.4,
+      };
+      this.weatherCloudSpecs.push(spec);
+      _dummy.position.set(spec.ox, spec.oy, spec.oz);
+      _dummy.scale.set(spec.sx, spec.sy, spec.sz);
+      _dummy.rotation.set(0, (i * 0.7) % Math.PI, 0);
+      _dummy.updateMatrix();
+      this.weatherClouds.setMatrixAt(i, _dummy.matrix);
+    }
+    this.weatherClouds.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.weatherClouds);
 
     this.rebuildSleigh();
     this.loadMission(initialMission, 'showcase');
@@ -281,11 +358,17 @@ export class FlightEngine {
     this.mode = mode;
     if (mode === 'showcase') {
       this.paused = false;
+      festiveAudio.stopFlightAmbience();
+    } else {
+      festiveAudio.unlock();
     }
   }
 
   public setPaused(paused: boolean) {
     this.paused = paused;
+    if (paused) {
+      festiveAudio.stopFlightAmbience();
+    }
     this.emitHud();
   }
 
@@ -294,6 +377,7 @@ export class FlightEngine {
   }
 
   public setVirtualInput(patch: Partial<typeof this.virtualInput>) {
+    festiveAudio.unlock();
     Object.assign(this.virtualInput, patch);
   }
 
@@ -319,11 +403,18 @@ export class FlightEngine {
     this.currentMission = mission;
     this.mode = targetMode;
     this.paused = false;
+    if (targetMode === 'flight') {
+      festiveAudio.unlock();
+    } else {
+      festiveAudio.stopFlightAmbience();
+    }
     this.missionFinishedTriggered = false;
     this.presentsDelivered = 0;
     this.portalsUnlocked = 0;
     this.comboCount = 0;
     this.shieldHealth = 100;
+    this.sleighEnergy = 100;
+    this.isBoosting = false;
     this.invulnTimer = 0;
     this.wobbleTimer = 0;
     this.sleighPos.set(0, 11.5, 0);
@@ -335,14 +426,18 @@ export class FlightEngine {
     // Clear previous world objects
     this.clearWorld();
 
-    // Update sky & horizon-matched fog
-    this.scene.background = new THREE.Color(mission.fogColor);
+    // Update sky & horizon-matched fog (base color preserved for dynamic weather blending)
+    this.baseFogColor.set(mission.fogColor);
+    const segments = WEATHER_BY_CITY[mission.id] || ['clear', 'cloudy', 'light_snow'];
+    this.currentWeather = targetMode === 'flight' ? segments[0] : 'clear';
+    this.scene.background = this.baseFogColor.clone();
     this.scene.fog = new THREE.FogExp2(mission.fogColor, 0.0042);
 
     if (this.skyTex) this.skyTex.dispose();
     this.skyTex = createSkyGradientTexture(mission.skyTopColor, mission.skyHorizonColor);
     const skyMat = this.skyDome.material as THREE.MeshBasicMaterial;
     skyMat.map = this.skyTex;
+    skyMat.color.copy(_skyClearTint);
     skyMat.needsUpdate = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -607,6 +702,7 @@ export class FlightEngine {
     } else {
       this.presentsDelivered += 1;
       this.comboCount += 1;
+      this.sleighEnergy = Math.min(100, this.sleighEnergy + 28);
       festiveAudio.playGiftDelivered();
       this.callbacks.onGiftDeliveredDirect(targetHouse.id);
     }
@@ -619,9 +715,11 @@ export class FlightEngine {
     this.presentsDelivered += 1;
     if (wasCorrect) {
       this.comboCount += 1;
+      this.sleighEnergy = Math.min(100, this.sleighEnergy + 38);
       festiveAudio.playGiftDelivered();
     } else {
       this.comboCount = 0;
+      this.sleighEnergy = Math.min(100, this.sleighEnergy + 12);
     }
     const house = this.houses.find((h) => h.id === houseId);
     if (house) {
@@ -637,6 +735,7 @@ export class FlightEngine {
       portal.unlocked = true;
       portal.barrierMesh.visible = false;
       this.portalsUnlocked += 1;
+      this.sleighEnergy = Math.min(100, this.sleighEnergy + 20);
       festiveAudio.playPortalUnlock();
     }
     // Gently push sleigh past the portal plane so it doesn't re-trigger
@@ -723,18 +822,43 @@ export class FlightEngine {
     // Keep sky dome centered on sleigh
     this.skyDome.position.copy(this.sleighPos);
 
-    // Update sky snow/sparkles gently drifting around sleigh
+    // Compute progress ratio & smoothly update dynamic 3D weather (clear / cloudy / light_snow)
+    const progressRatio = THREE.MathUtils.clamp(
+      Math.abs(this.sleighPos.z) / Math.max(1, Math.abs(this.landmarkZ + 14)),
+      0,
+      1,
+    );
+    this.updateWeather(dt, progressRatio);
+
+    // Update weather-reactive sky snow / firefly particles wrapped around sleigh corridor
     for (let i = 0; i < SNOW_COUNT; i++) {
-      let sy = this.snowPositions[i * 3 + 1] - dt * 1.8;
-      if (sy < 1.5) sy = 34;
-      this.snowPositions[i * 3 + 1] = sy;
-      if (this.snowPositions[i * 3 + 2] > this.sleighPos.z + 35) {
-        this.snowPositions[i * 3 + 2] = this.sleighPos.z - 85;
+      const ix = i * 3;
+      const sway = Math.sin(this.elapsed * 1.4 + i * 0.7) * 0.45;
+      let sx = this.snowPositions[ix] + (this.weatherWindX + sway) * dt;
+      let sy = this.snowPositions[ix + 1] - this.weatherFallSpeed * dt;
+      let sz = this.snowPositions[ix + 2];
+
+      if (sy < 1.5) {
+        sy = 33 + (i % 5);
+        sx = this.sleighPos.x + (Math.random() - 0.5) * 96;
       }
+      if (sx < this.sleighPos.x - 48) sx += 96;
+      else if (sx > this.sleighPos.x + 48) sx -= 96;
+
+      if (sz > this.sleighPos.z + 28) {
+        sz = this.sleighPos.z - 92 - (i % 12);
+      } else if (sz < this.sleighPos.z - 108) {
+        sz = this.sleighPos.z + 20;
+      }
+
+      this.snowPositions[ix] = sx;
+      this.snowPositions[ix + 1] = sy;
+      this.snowPositions[ix + 2] = sz;
     }
     this.snowPoints.geometry.attributes.position.needsUpdate = true;
 
     if (this.mode === 'showcase') {
+      festiveAudio.stopFlightAmbience();
       // Turntable showcase around the sleigh hovering majestically above Mato Grosso
       this.showcaseAngle += dt * 0.32;
       const hoverY = 11.5 + Math.sin(this.elapsed * 2.1) * 0.45;
@@ -762,7 +886,16 @@ export class FlightEngine {
       const moveRight = this.keys.has('ArrowRight') || this.keys.has('KeyD') || this.virtualInput.right;
       const moveUp = this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.virtualInput.up;
       const moveDown = this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.virtualInput.down;
-      const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.boost;
+      const wantsBoost =
+        this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.boost;
+
+      const canBoost = this.isBoosting ? this.sleighEnergy > 0.2 : this.sleighEnergy >= 6;
+      const boostActive = wantsBoost && canBoost;
+      this.isBoosting = boostActive;
+
+      if (boostActive) {
+        this.sleighEnergy = Math.max(0, this.sleighEnergy - dt * 26);
+      }
 
       const lateralSpeed = 20;
       const verticalSpeed = 12;
@@ -774,8 +907,13 @@ export class FlightEngine {
       this.targetX = THREE.MathUtils.clamp(this.targetX, -19, 19);
       this.targetY = THREE.MathUtils.clamp(this.targetY, 6.2, 21);
 
-      const targetSpeed = boost ? 38 : 24 + this.currentMission.index * 1.4;
+      const baseCruiseSpeed = 24 + this.currentMission.index * 1.4;
+      const targetSpeed = boostActive ? baseCruiseSpeed + 16 : baseCruiseSpeed;
       this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 4.5, dt);
+
+      // Subtle visual trail intensification while boosting
+      const trailMat = this.trailPoints.material as THREE.PointsMaterial;
+      trailMat.size = THREE.MathUtils.damp(trailMat.size, boostActive ? 1.75 : 1.15, 6.0, dt);
 
       const prevX = this.sleighPos.x;
       const prevY = this.sleighPos.y;
@@ -841,10 +979,22 @@ export class FlightEngine {
             this.wobbleTimer = 0.8;
             this.comboCount = 0;
             this.shieldHealth = Math.max(25, this.shieldHealth - 15);
-            festiveAudio.playObstacleBump();
+            festiveAudio.playObstacleBump(obs.collisionMaterial);
           }
         }
       }
+
+      // Update contextual altitude/speed/weather flight wind & sleigh-bell audio
+      const altitudeNorm = THREE.MathUtils.clamp((this.sleighPos.y - 6.2) / (21 - 6.2), 0, 1);
+      const speedRatio = THREE.MathUtils.clamp((this.currentSpeed - 20) / 28, 0, 1);
+      festiveAudio.updateFlightAmbience({
+        active: true,
+        altitudeNorm,
+        speedRatio,
+        isBoosting: this.isBoosting,
+        weather: this.currentWeather,
+        dt,
+      });
 
       // Rotate house beacons
       for (const h of this.houses) {
@@ -855,6 +1005,7 @@ export class FlightEngine {
       for (const portal of this.portals) {
         if (!portal.unlocked && Math.abs(this.sleighPos.z - portal.zPosition) < 4.2) {
           this.paused = true;
+          festiveAudio.stopFlightAmbience();
           this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
           this.emitHud();
           break;
@@ -865,12 +1016,15 @@ export class FlightEngine {
       if (!this.missionFinishedTriggered && this.sleighPos.z <= this.landmarkZ + 14) {
         this.missionFinishedTriggered = true;
         this.paused = true;
+        festiveAudio.stopFlightAmbience();
         festiveAudio.playMissionComplete();
         this.callbacks.onMissionReachedEnd({
           presentsDelivered: this.presentsDelivered,
           portalsUnlocked: this.portalsUnlocked,
         });
       }
+    } else {
+      festiveAudio.stopFlightAmbience();
     }
 
     // Damped third-person / cinematic / cockpit camera tracking
@@ -906,6 +1060,118 @@ export class FlightEngine {
     if (this.hudEmitAccum >= 0.1) {
       this.hudEmitAccum = 0;
       this.emitHud();
+    }
+  }
+
+  private updateWeather(dt: number, progressRatio: number) {
+    const segments = WEATHER_BY_CITY[this.currentMission.id] || ['clear', 'cloudy', 'light_snow'];
+    let targetWeather: WeatherCondition = 'clear';
+    if (this.mode === 'flight') {
+      const segIdx = progressRatio < 0.32 ? 0 : progressRatio < 0.66 ? 1 : 2;
+      targetWeather = segments[segIdx];
+    }
+    this.currentWeather = targetWeather;
+
+    const blend = 1 - Math.exp(-1.7 * dt);
+
+    // Target atmosphere parameters per weather regime
+    let targetFogDensity = 0.0038;
+    let targetKeyIntensity = 2.15;
+    let targetHemiIntensity = 0.85;
+    let targetLanternIntensity = 2.2;
+    let targetCloudOpacity = 0.0;
+    let targetSnowOpacity = 0.42;
+    let targetSnowSize = 0.52;
+    let targetFallSpeed = 1.5;
+    let targetWindX = 0.3;
+    let targetSkyTint = _skyClearTint;
+    let targetParticleColor = _clearParticleColor;
+
+    _targetFogColor.copy(this.baseFogColor);
+
+    if (targetWeather === 'cloudy') {
+      targetFogDensity = 0.0092;
+      targetKeyIntensity = 1.32;
+      targetHemiIntensity = 0.62;
+      targetLanternIntensity = 3.2;
+      targetCloudOpacity = 0.52;
+      targetSnowOpacity = 0.28;
+      targetSnowSize = 0.66;
+      targetFallSpeed = 2.1;
+      targetWindX = -1.4;
+      targetSkyTint = _skyCloudyTint;
+      targetParticleColor = _cloudyParticleColor;
+      _targetFogColor.lerp(_cloudyFogTint, 0.56);
+    } else if (targetWeather === 'light_snow') {
+      targetFogDensity = 0.0114;
+      targetKeyIntensity = 1.55;
+      targetHemiIntensity = 0.78;
+      targetLanternIntensity = 3.8;
+      targetCloudOpacity = 0.36;
+      targetSnowOpacity = 0.94;
+      targetSnowSize = 0.96;
+      targetFallSpeed = 7.6;
+      targetWindX = -4.6;
+      targetSkyTint = _skySnowTint;
+      targetParticleColor = _snowParticleColor;
+      _targetFogColor.lerp(_snowFogTint, 0.58);
+    }
+
+    // Smooth fog & background transitions (horizon-matched)
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFogDensity, 1.8, dt);
+      this.scene.fog.color.lerp(_targetFogColor, blend);
+    }
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(_targetFogColor, blend);
+    }
+
+    // Smooth sky dome tint
+    const skyMat = this.skyDome.material as THREE.MeshBasicMaterial;
+    skyMat.color.lerp(targetSkyTint, blend);
+
+    // Smooth lighting & sleigh lantern boost for low-visibility stretches
+    this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKeyIntensity, 2.0, dt);
+    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemiIntensity, 2.0, dt);
+    if (this.sleighRig) {
+      this.sleighRig.lanternLight.intensity = THREE.MathUtils.damp(
+        this.sleighRig.lanternLight.intensity,
+        targetLanternIntensity,
+        2.2,
+        dt,
+      );
+    }
+
+    // Smooth particle appearance & drift physics
+    const snowMat = this.snowPoints.material as THREE.PointsMaterial;
+    snowMat.opacity = THREE.MathUtils.damp(snowMat.opacity, targetSnowOpacity, 2.2, dt);
+    snowMat.size = THREE.MathUtils.damp(snowMat.size, targetSnowSize, 2.2, dt);
+    snowMat.color.lerp(targetParticleColor, blend);
+    this.weatherFallSpeed = THREE.MathUtils.damp(this.weatherFallSpeed, targetFallSpeed, 2.0, dt);
+    this.weatherWindX = THREE.MathUtils.damp(this.weatherWindX, targetWindX, 2.0, dt);
+
+    // Smooth overhead cloud canopy opacity & continuous corridor wrapping
+    this.weatherCloudMat.opacity = THREE.MathUtils.damp(
+      this.weatherCloudMat.opacity,
+      targetCloudOpacity,
+      1.8,
+      dt,
+    );
+    this.weatherClouds.visible = this.weatherCloudMat.opacity > 0.015;
+    if (this.weatherClouds.visible) {
+      for (let i = 0; i < WEATHER_CLOUD_COUNT; i++) {
+        const spec = this.weatherCloudSpecs[i];
+        spec.ox += -spec.speed * (targetWeather === 'light_snow' ? 2.1 : 1.0) * dt;
+        if (spec.ox < -58) spec.ox += 116;
+        const wx = this.sleighPos.x + spec.ox;
+        const wz = this.sleighPos.z + spec.oz;
+        _dummy.position.set(wx, spec.oy + Math.sin(this.elapsed * 0.4 + i) * 0.6, wz);
+        _dummy.scale.set(spec.sx, spec.sy, spec.sz);
+        _dummy.rotation.set(0, (i * 0.7) % Math.PI, 0);
+        _dummy.updateMatrix();
+        this.weatherClouds.setMatrixAt(i, _dummy.matrix);
+      }
+      this.weatherClouds.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -998,12 +1264,17 @@ export class FlightEngine {
       nearbyLandmarkBanner: nearLandmark ? this.currentMission.landmarkName : null,
       comboCount: this.comboCount,
       paused: this.paused,
+      sleighEnergy: Math.round(this.sleighEnergy),
+      isBoosting: this.isBoosting,
       nextHouseCue,
       nextPortalCue,
+      weather: this.currentWeather,
+      weatherLabel: WEATHER_LABEL[this.currentWeather],
     });
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    festiveAudio.unlock();
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       if (this.mode === 'flight' && !this.paused) {
         e.preventDefault();
@@ -1034,6 +1305,7 @@ export class FlightEngine {
 
   public dispose() {
     this.disposed = true;
+    festiveAudio.stopFlightAmbience();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 
@@ -1057,6 +1329,8 @@ export class FlightEngine {
     (this.trailPoints.material as THREE.Material).dispose();
     this.snowPoints.geometry.dispose();
     (this.snowPoints.material as THREE.Material).dispose();
+    this.weatherClouds.geometry.dispose();
+    this.weatherCloudMat.dispose();
 
     this.skyDome.geometry.dispose();
     (this.skyDome.material as THREE.Material).dispose();

@@ -22,6 +22,7 @@ import type {
   ActiveScreen,
   AttemptRecord,
   AvatarConfig,
+  BNCCQuestion,
   CameraMode,
   FlightHUDState,
   GradeLevel,
@@ -87,6 +88,8 @@ export default function App() {
     nearbyLandmarkBanner: null,
     comboCount: 0,
     paused: false,
+    sleighEnergy: 100,
+    isBoosting: false,
   }));
 
   const [activeChallenge, setActiveChallenge] = useState<ActiveChallengePayload | null>(null);
@@ -475,6 +478,53 @@ export default function App() {
     });
   }, []);
 
+  const handleQuickQuizAnswer = useCallback(
+    ({
+      question,
+      correct,
+      starsAwarded,
+    }: {
+      question: BNCCQuestion;
+      correct: boolean;
+      starsAwarded: number;
+    }) => {
+      const record: AttemptRecord = {
+        id: `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        questionId: question.id,
+        grade: question.grade,
+        subject: question.subject,
+        bnccCode: question.bnccCode,
+        bnccSkill: question.bnccSkill,
+        cityName: 'Quiz Rápido',
+        correct,
+        attemptsUsed: 1,
+      };
+
+      setProgress((prev) => {
+        const nextStreak = correct ? prev.currentStreak + 1 : 0;
+        return {
+          ...prev,
+          stars: prev.stars + starsAwarded,
+          totalStarsEarned: prev.totalStarsEarned + starsAwarded,
+          currentStreak: nextStreak,
+          bestStreak: Math.max(prev.bestStreak, nextStreak),
+          attempts: [record, ...prev.attempts].slice(0, 120),
+        };
+      });
+    },
+    [],
+  );
+
+  const handleQuickQuizRoundBonus = useCallback((bonusStars: number) => {
+    if (bonusStars <= 0) return;
+    setProgress((prev) => ({
+      ...prev,
+      stars: prev.stars + bonusStars,
+      totalStarsEarned: prev.totalStarsEarned + bonusStars,
+    }));
+  }, []);
+
   return (
     <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
       {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
@@ -555,6 +605,8 @@ export default function App() {
         <EducationalDashboard
           progress={progress}
           onChangeGrade={handleChangeGrade}
+          onQuickQuizAnswer={handleQuickQuizAnswer}
+          onQuickQuizRoundBonus={handleQuickQuizRoundBonus}
           onClose={() => setActiveScreen('flight')}
         />
       )}

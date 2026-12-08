@@ -23,12 +23,19 @@ import {
   type AchievementTier,
 } from '../data/achievements';
 import { GRADE_PROFILES, MATO_GROSSO_MISSIONS } from '../data/missions';
-import type { GradeLevel, PlayerProgress, SubjectArea } from '../types/game';
+import type { BNCCQuestion, GradeLevel, PlayerProgress, SubjectArea } from '../types/game';
 import { AvatarPreview } from './AvatarPreview';
+import { QuickQuizPanel, type QuickQuizTopic } from './QuickQuizPanel';
 
 interface EducationalDashboardProps {
   progress: PlayerProgress;
   onChangeGrade: (grade: GradeLevel) => void;
+  onQuickQuizAnswer: (payload: {
+    question: BNCCQuestion;
+    correct: boolean;
+    starsAwarded: number;
+  }) => void;
+  onQuickQuizRoundBonus: (bonusStars: number) => void;
   onClose: () => void;
 }
 
@@ -102,8 +109,12 @@ function AchievementIcon({ icon, className }: { icon: AchievementIconKey; classN
 export function EducationalDashboard({
   progress,
   onChangeGrade,
+  onQuickQuizAnswer,
+  onQuickQuizRoundBonus,
   onClose,
 }: EducationalDashboardProps) {
+  const [activeTab, setActiveTab] = useState<'overview' | 'quick_quiz'>('overview');
+  const [quizInitialTopic, setQuizInitialTopic] = useState<QuickQuizTopic>('misto');
   const [badgeFilter, setBadgeFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
 
   const totalAttempts = progress.attempts.length;
@@ -199,7 +210,52 @@ export function EducationalDashboard({
           </div>
         </div>
 
-        <div className="p-6 max-h-[76vh] overflow-y-auto custom-scroll space-y-6">
+        {/* Dashboard Mode Switcher: Overview vs Quick Quiz */}
+        <div className="px-6 py-3 border-b border-slate-800/90 bg-[#0c1425] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'overview'
+                  ? 'bg-[#1a2947] text-slate-50 border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Target className="w-3.5 h-3.5 text-emerald-400" />
+              Desempenho & Medalhas
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('quick_quiz')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'quick_quiz'
+                  ? 'bg-amber-500 text-slate-950 border border-amber-400'
+                  : 'bg-[#131e36] text-amber-300 hover:bg-[#1a2947] border border-amber-500/35'
+              }`}
+            >
+              <Zap className={`w-3.5 h-3.5 ${activeTab === 'quick_quiz' ? 'fill-slate-950' : ''}`} />
+              Quiz Rápido (+★)
+            </button>
+          </div>
+
+          <div className="text-xs text-slate-400 hidden sm:block">
+            Pratique Matemática e Português sem cronômetro para ganhar estrelas extras
+          </div>
+        </div>
+
+        <div className="p-6 max-h-[72vh] overflow-y-auto custom-scroll space-y-6">
+          {activeTab === 'quick_quiz' ? (
+            <QuickQuizPanel
+              grade={progress.grade}
+              stars={progress.stars}
+              initialTopic={quizInitialTopic}
+              onRecordAnswer={onQuickQuizAnswer}
+              onAwardRoundBonus={onQuickQuizRoundBonus}
+              onBackToOverview={() => setActiveTab('overview')}
+            />
+          ) : (
+            <>
           {/* 4-column KPI strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-xl bg-[#131e36] border border-slate-800 p-4">
@@ -311,8 +367,27 @@ export function EducationalDashboard({
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-slate-800 text-xs text-slate-400">
-                Rota Itaúba → Cuiabá · {progress.completedCityIds.length} de {MATO_GROSSO_MISSIONS.length} etapas finalizadas
+              <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-400">
+                  Rota Itaúba → Cuiabá · {progress.completedCityIds.length} de {MATO_GROSSO_MISSIONS.length} etapas
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suggested: QuickQuizTopic =
+                      weakestSubject?.subject === 'matematica'
+                        ? 'matematica'
+                        : weakestSubject
+                          ? 'portugues'
+                          : 'misto';
+                    setQuizInitialTopic(suggested);
+                    setActiveTab('quick_quiz');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-slate-950" />
+                  Abrir Quiz Rápido
+                </button>
               </div>
             </div>
           </div>
@@ -511,6 +586,8 @@ export function EducationalDashboard({
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

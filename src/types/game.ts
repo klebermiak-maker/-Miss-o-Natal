@@ -122,6 +122,8 @@ export interface NavigationTargetCue {
   angleDeg: number;
 }
 
+export type WeatherCondition = 'clear' | 'cloudy' | 'light_snow';
+
 export interface FlightHUDState {
   cityIndex: number;
   cityName: string;
@@ -139,8 +141,12 @@ export interface FlightHUDState {
   nearbyLandmarkBanner: string | null;
   comboCount: number;
   paused: boolean;
+  sleighEnergy: number;
+  isBoosting: boolean;
   nextHouseCue?: NavigationTargetCue | null;
   nextPortalCue?: NavigationTargetCue | null;
+  weather?: WeatherCondition;
+  weatherLabel?: string;
 }
 
 export interface ActiveChallengePayload {
