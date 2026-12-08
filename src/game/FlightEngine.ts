@@ -1,0 +1,1069 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { getSleighItem } from '../data/customization';
+import type {
+  AvatarConfig,
+  CameraMode,
+  FlightHUDState,
+  MissionCity,
+  SleighConfig,
+} from '../types/game';
+import { festiveAudio } from './audio';
+import {
+  createGiftParcel,
+  createLandmarkModel,
+  createMatoGrossoHouse,
+  createObstacleModel,
+  createPortalGate,
+  createSleighRig,
+  type HouseEntity,
+  type ObstacleEntity,
+  type PortalEntity,
+  type SleighRig,
+} from './models';
+import {
+  createContactShadowTexture,
+  createGroundTexture,
+  createRoadTexture,
+  createSkyGradientTexture,
+  createSparkleTexture,
+  createWoodTexture,
+} from './textures';
+
+export interface FlightEngineCallbacks {
+  onHudUpdate: (state: FlightHUDState) => void;
+  onRequestDeliveryChallenge: (houseId: string, houseLabel: string) => void;
+  onRequestPortalChallenge: (portalId: string, portalLabel: string) => void;
+  onGiftDeliveredDirect: (houseId: string) => void;
+  onMissionReachedEnd: (stats: { presentsDelivered: number; portalsUnlocked: number }) => void;
+}
+
+interface FlyingGift {
+  mesh: THREE.Group;
+  start: THREE.Vector3;
+  target: THREE.Vector3;
+  progress: number;
+  house: HouseEntity;
+}
+
+// Pre-allocated scratch math helpers for zero-GC per-frame updates
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _camTargetPos = new THREE.Vector3();
+const _camLookAt = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+const TRAIL_COUNT = 90;
+const SNOW_COUNT = 220;
+
+export class FlightEngine {
+  private container: HTMLElement;
+  private callbacks: FlightEngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private envRT: THREE.WebGLRenderTarget;
+
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private skyDome: THREE.Mesh;
+
+  private woodTex: THREE.CanvasTexture;
+  private roadTex: THREE.CanvasTexture;
+  private contactShadowTex: THREE.CanvasTexture;
+  private sparkleTex: THREE.CanvasTexture;
+  private groundTex: THREE.CanvasTexture | null = null;
+  private skyTex: THREE.CanvasTexture | null = null;
+
+  private worldGroup = new THREE.Group();
+  private sleighRig: SleighRig | null = null;
+  private currentSleighConfig: SleighConfig;
+  private currentAvatarConfig: AvatarConfig;
+  private currentMission: MissionCity;
+
+  private houses: HouseEntity[] = [];
+  private obstacles: ObstacleEntity[] = [];
+  private portals: PortalEntity[] = [];
+  private flyingGifts: FlyingGift[] = [];
+  private landmarkZ = -480;
+
+  // Particle systems (trail + festive sky snow/fireflies)
+  private trailPoints: THREE.Points;
+  private trailPositions: Float32Array;
+  private trailCursor = 0;
+  private snowPoints: THREE.Points;
+  private snowPositions: Float32Array;
+
+  // Flight kinematics
+  private mode: 'showcase' | 'flight' = 'showcase';
+  private paused = false;
+  private cameraMode: CameraMode = 'chase';
+  private sleighPos = new THREE.Vector3(0, 11, 0);
+  private targetX = 0;
+  private targetY = 11;
+  private currentSpeed = 24;
+  private rollAngle = 0;
+  private pitchAngle = 0;
+  private invulnTimer = 0;
+  private wobbleTimer = 0;
+  private shieldHealth = 100;
+  private presentsDelivered = 0;
+  private portalsUnlocked = 0;
+  private comboCount = 0;
+  private missionFinishedTriggered = false;
+  private showcaseAngle = 0.55;
+
+  // Input state
+  private keys = new Set<string>();
+  private virtualInput = { left: false, right: false, up: false, down: false, boost: false };
+
+  // Loop & timing
+  private frameId = 0;
+  private disposed = false;
+  private lastTime = performance.now();
+  private elapsed = 0;
+  private hudEmitAccum = 0;
+
+  constructor(
+    container: HTMLElement,
+    initialMission: MissionCity,
+    initialSleigh: SleighConfig,
+    initialAvatar: AvatarConfig,
+    callbacks: FlightEngineCallbacks,
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.currentMission = initialMission;
+    this.currentSleighConfig = initialSleigh;
+    this.currentAvatarConfig = initialAvatar;
+
+    this.isSoftwareGl = FlightEngine.detectSoftwareGl();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 650);
+
+    // Mandatory studio environment reflections (RoomEnvironment)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+    pmrem.dispose();
+
+    // Warm key light + cool sky/ground HemisphereLight + rim light
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3b2f2f, 0.85);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xffe4b5, 2.1);
+    this.keyLight.position.set(28, 48, 22);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 4;
+    this.keyLight.shadow.camera.far = 140;
+    const d = 36;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.75);
+    this.rimLight.position.set(-22, 18, -32);
+    this.scene.add(this.rimLight);
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.woodTex = createWoodTexture(maxAniso);
+    this.roadTex = createRoadTexture(maxAniso);
+    this.contactShadowTex = createContactShadowTexture();
+    this.sparkleTex = createSparkleTexture();
+
+    // Sky Dome
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(480, 24, 16),
+      new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, fog: false }),
+    );
+    this.scene.add(this.skyDome);
+
+    this.scene.add(this.worldGroup);
+
+    // Magical trail particle system
+    this.trailPositions = new Float32Array(TRAIL_COUNT * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
+    const trailMat = new THREE.PointsMaterial({
+      size: 1.15,
+      map: this.sparkleTex,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      color: new THREE.Color(getSleighItem(initialSleigh.trailId).primaryColor),
+    });
+    this.trailPoints = new THREE.Points(trailGeo, trailMat);
+    this.trailPoints.frustumCulled = false;
+    this.scene.add(this.trailPoints);
+
+    // Ambient night fireflies / magical snow sparkles
+    this.snowPositions = new Float32Array(SNOW_COUNT * 3);
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 90;
+      this.snowPositions[i * 3 + 1] = 2 + Math.random() * 34;
+      this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 120;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    const snowMat = new THREE.PointsMaterial({
+      size: 0.62,
+      map: this.sparkleTex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      color: 0xfff8dc,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.scene.add(this.snowPoints);
+
+    this.rebuildSleigh();
+    this.loadMission(initialMission, 'showcase');
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+
+    this.lastTime = performance.now();
+    this.tick();
+  }
+
+  private static detectSoftwareGl(): boolean {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      return true;
+    }
+  }
+
+  public setMode(mode: 'showcase' | 'flight') {
+    this.mode = mode;
+    if (mode === 'showcase') {
+      this.paused = false;
+    }
+  }
+
+  public setPaused(paused: boolean) {
+    this.paused = paused;
+    this.emitHud();
+  }
+
+  public setCameraMode(mode: CameraMode) {
+    this.cameraMode = mode;
+  }
+
+  public setVirtualInput(patch: Partial<typeof this.virtualInput>) {
+    Object.assign(this.virtualInput, patch);
+  }
+
+  public updateCustomization(sleigh: SleighConfig, avatar: AvatarConfig) {
+    this.currentSleighConfig = sleigh;
+    this.currentAvatarConfig = avatar;
+    this.rebuildSleigh();
+    const trailItem = getSleighItem(sleigh.trailId);
+    (this.trailPoints.material as THREE.PointsMaterial).color.set(trailItem.primaryColor);
+  }
+
+  private rebuildSleigh() {
+    if (this.sleighRig) {
+      this.scene.remove(this.sleighRig.group);
+      this.sleighRig.dispose();
+    }
+    this.sleighRig = createSleighRig(this.currentSleighConfig, this.currentAvatarConfig, this.woodTex);
+    this.sleighRig.group.position.copy(this.sleighPos);
+    this.scene.add(this.sleighRig.group);
+  }
+
+  public loadMission(mission: MissionCity, targetMode: 'showcase' | 'flight' = 'flight') {
+    this.currentMission = mission;
+    this.mode = targetMode;
+    this.paused = false;
+    this.missionFinishedTriggered = false;
+    this.presentsDelivered = 0;
+    this.portalsUnlocked = 0;
+    this.comboCount = 0;
+    this.shieldHealth = 100;
+    this.invulnTimer = 0;
+    this.wobbleTimer = 0;
+    this.sleighPos.set(0, 11.5, 0);
+    this.targetX = 0;
+    this.targetY = 11.5;
+    this.rollAngle = 0;
+    this.pitchAngle = 0;
+
+    // Clear previous world objects
+    this.clearWorld();
+
+    // Update sky & horizon-matched fog
+    this.scene.background = new THREE.Color(mission.fogColor);
+    this.scene.fog = new THREE.FogExp2(mission.fogColor, 0.0042);
+
+    if (this.skyTex) this.skyTex.dispose();
+    this.skyTex = createSkyGradientTexture(mission.skyTopColor, mission.skyHorizonColor);
+    const skyMat = this.skyDome.material as THREE.MeshBasicMaterial;
+    skyMat.map = this.skyTex;
+    skyMat.needsUpdate = true;
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    if (this.groundTex) this.groundTex.dispose();
+    this.groundTex = createGroundTexture(mission.groundColor, maxAniso);
+
+    const routeLen = mission.routeLength;
+    this.landmarkZ = -routeLen + 45;
+
+    // Wide extended ground terrain (never boxed in walls; blends seamlessly into horizon fog)
+    const groundGeo = new THREE.PlaneGeometry(520, routeLen + 460);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: this.groundTex,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.set(0, 0, -routeLen / 2 - 40);
+    groundMesh.receiveShadow = true;
+    this.worldGroup.add(groundMesh);
+
+    // BR-163 illuminated Mato Grosso highway ribbon offset by +0.04 on Y to avoid Z-fighting
+    const roadMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, routeLen + 360),
+      new THREE.MeshStandardMaterial({
+        map: this.roadTex,
+        roughness: 0.82,
+        metalness: 0.06,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    roadMesh.rotation.x = -Math.PI / 2;
+    roadMesh.position.set(0, 0.04, -routeLen / 2 - 20);
+    roadMesh.receiveShadow = true;
+    this.worldGroup.add(roadMesh);
+
+    // Regional InstancedMesh Flora (Cerrado trees, Ipês-Amarelos, Castanheiras) along both sides
+    this.populateRegionalFlora(mission, routeLen);
+
+    // Distant horizon hills/mesas for natural outdoor perimeter
+    this.populateHorizonHills(mission, routeLen);
+
+    // Build Mato Grosso Christmas Houses along the corridor (higher challenge density, shuffled placement)
+    const houseCount = mission.requiredDeliveries + 4;
+    const spacing = (routeLen - 110) / houseCount;
+    const challengeFlags: boolean[] = Array.from({ length: houseCount }, (_, idx) => idx < Math.ceil(houseCount * 0.75));
+    // Fisher-Yates shuffle so challenge houses appear in varied order each mission
+    for (let i = challengeFlags.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = challengeFlags[i];
+      challengeFlags[i] = challengeFlags[j];
+      challengeFlags[j] = tmp;
+    }
+
+    for (let i = 0; i < houseCount; i++) {
+      const z = -56 - i * spacing;
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (11.2 + ((i + Math.floor(Math.random() * 2)) % 3) * 2.1);
+      const isChallengeHouse = challengeFlags[i];
+      const label = `Casa ${i + 1} · ${mission.name}`;
+      const house = createMatoGrossoHouse(`house_${mission.id}_${i}`, label, isChallengeHouse, this.contactShadowTex);
+      house.position.set(x, 0, z);
+      house.group.position.copy(house.position);
+      house.group.rotation.y = side > 0 ? -Math.PI * 0.45 : Math.PI * 0.45;
+      this.worldGroup.add(house.group);
+      this.houses.push(house);
+    }
+
+    // Build 3 Ortografia & Gramática Unlock Portals along the mission
+    const portalPositions = [
+      -Math.round(routeLen * 0.26),
+      -Math.round(routeLen * 0.54),
+      -Math.round(routeLen * 0.8),
+    ];
+    const portalTitles = [
+      `Portal de Ortografia · ${mission.name}`,
+      `Portal de Gramática · Rota BR-163`,
+      `Portal Mágico · Rumo ao Marco Histórico`,
+    ];
+    portalPositions.forEach((pz, idx) => {
+      const portal = createPortalGate(
+        `portal_${mission.id}_${idx}`,
+        portalTitles[idx] || `Portal Mágico · ${mission.name}`,
+        pz,
+      );
+      this.worldGroup.add(portal.group);
+      this.portals.push(portal);
+    });
+
+    // Build Obstacles tailored to the city's biome
+    const variantMap: Record<MissionCity['id'], Array<'balloon' | 'cloud' | 'drone' | 'rock'>> = {
+      itauba: ['balloon', 'cloud'],
+      sinop: ['drone', 'balloon'],
+      sorriso: ['drone', 'cloud'],
+      nobres: ['rock', 'cloud'],
+      chapada: ['rock', 'cloud'],
+      cuiaba: ['balloon', 'drone'],
+    };
+    const variants = variantMap[mission.id] || ['balloon', 'cloud'];
+    const obstacleCount = 7 + mission.index * 2;
+    for (let i = 0; i < obstacleCount; i++) {
+      const z = -48 - (i / obstacleCount) * (routeLen - 110);
+      // Avoid spawning right inside a portal gate
+      if (portalPositions.some((pz) => Math.abs(z - pz) < 22)) continue;
+      const obs = createObstacleModel(`obs_${mission.id}_${i}`, variants[i % variants.length]);
+      obs.baseX = ((i % 5) - 2) * 6.5;
+      obs.baseY = 8.5 + (i % 3) * 3.8;
+      obs.position.set(obs.baseX, obs.baseY, z);
+      obs.group.position.copy(obs.position);
+      this.worldGroup.add(obs.group);
+      this.obstacles.push(obs);
+    }
+
+    // Place the Iconic Mato Grosso Historical Landmark at the end of the route
+    const landmark = createLandmarkModel(mission.landmarkType);
+    landmark.position.set(0, 0, this.landmarkZ);
+    this.worldGroup.add(landmark);
+
+    // Reset sparkle trail behind sleigh
+    for (let i = 0; i < TRAIL_COUNT; i++) {
+      this.trailPositions[i * 3] = 0;
+      this.trailPositions[i * 3 + 1] = this.sleighPos.y;
+      this.trailPositions[i * 3 + 2] = i * 0.25;
+    }
+    this.trailPoints.geometry.attributes.position.needsUpdate = true;
+
+    this.emitHud();
+  }
+
+  private populateRegionalFlora(mission: MissionCity, routeLen: number) {
+    const count = 170;
+    const trunkGeo = new THREE.CylinderGeometry(0.32, 0.55, 4.2, 6);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+    const crownGeo = new THREE.IcosahedronGeometry(2.8, 1);
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, count);
+
+    const isChapada = mission.id === 'chapada';
+    const isSinop = mission.id === 'sinop';
+
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (22 + Math.random() * 115);
+      const z = 25 - Math.random() * (routeLen + 140);
+      const scale = 0.85 + Math.random() * 0.65;
+
+      _dummy.position.set(x, 2.1 * scale, z);
+      _dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      _dummy.scale.set(scale, scale * (0.9 + Math.random() * 0.35), scale);
+      _dummy.updateMatrix();
+      trunks.setMatrixAt(i, _dummy.matrix);
+
+      _dummy.position.set(x, 5.2 * scale, z);
+      _dummy.scale.set(scale * 1.05, scale * 0.9, scale * 1.05);
+      _dummy.updateMatrix();
+      crowns.setMatrixAt(i, _dummy.matrix);
+
+      // Regional foliage color tint variation (Ipê amarelo, cerrado green, castanheira deep emerald)
+      if ((isSinop && i % 4 === 0) || i % 11 === 0) {
+        _color.setHex(0xfacc15); // Ipê-amarelo florido!
+      } else if (i % 15 === 0) {
+        _color.setHex(0xec4899); // Ipê-rosa!
+      } else if (isChapada) {
+        _color.setHex(i % 2 === 0 ? 0x3f6212 : 0x4d7c0f);
+      } else {
+        _color.setHex(i % 2 === 0 ? 0x166534 : 0x14532d);
+      }
+      crowns.setColorAt(i, _color);
+    }
+
+    trunks.instanceMatrix.needsUpdate = true;
+    crowns.instanceMatrix.needsUpdate = true;
+    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    trunks.frustumCulled = false;
+    crowns.frustumCulled = false;
+
+    this.worldGroup.add(trunks);
+    this.worldGroup.add(crowns);
+  }
+
+  private populateHorizonHills(mission: MissionCity, routeLen: number) {
+    const hillCount = 36;
+    const hillGeo = new THREE.ConeGeometry(28, 26, 6);
+    const hillMat = new THREE.MeshStandardMaterial({
+      color: mission.id === 'chapada' ? 0x7c2d12 : 0x1e293b,
+      roughness: 0.95,
+    });
+    const hills = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
+    for (let i = 0; i < hillCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (135 + Math.random() * 70);
+      const z = 30 - (i / hillCount) * (routeLen + 180);
+      const sx = 1.2 + Math.random() * 1.4;
+      const sy = mission.id === 'chapada' ? 1.4 + Math.random() * 1.1 : 0.7 + Math.random() * 0.9;
+      _dummy.position.set(x, 11 * sy, z);
+      _dummy.rotation.set(0, Math.random() * Math.PI, 0);
+      _dummy.scale.set(sx, sy, sx);
+      _dummy.updateMatrix();
+      hills.setMatrixAt(i, _dummy.matrix);
+    }
+    hills.instanceMatrix.needsUpdate = true;
+    hills.frustumCulled = false;
+    this.worldGroup.add(hills);
+  }
+
+  private clearWorld() {
+    this.houses = [];
+    this.obstacles = [];
+    this.portals = [];
+    this.flyingGifts.forEach((g) => this.scene.remove(g.mesh));
+    this.flyingGifts = [];
+
+    while (this.worldGroup.children.length > 0) {
+      const child = this.worldGroup.children[0];
+      this.worldGroup.remove(child);
+      child.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material.dispose();
+        }
+      });
+    }
+  }
+
+  /**
+   * Launches a present toward the nearest undelivered Mato Grosso house in range.
+   */
+  public triggerGiftDrop(): boolean {
+    if (this.mode !== 'flight' || this.paused) return false;
+    const targetHouse = this.findNearestDeliverableHouse();
+    if (!targetHouse) return false;
+
+    festiveAudio.playGiftDrop();
+
+    // Launch visual gift parcel from sleigh to chimney
+    const colors = [0xdc2626, 0x059669, 0x2563eb, 0xd97706];
+    const parcel = createGiftParcel(colors[this.presentsDelivered % colors.length], 0xfacc15, 0.95);
+    parcel.position.copy(this.sleighPos);
+    this.scene.add(parcel);
+
+    this.flyingGifts.push({
+      mesh: parcel,
+      start: this.sleighPos.clone(),
+      target: new THREE.Vector3(targetHouse.position.x, 5.8, targetHouse.position.z),
+      progress: 0,
+      house: targetHouse,
+    });
+
+    // Mark delivered right away so player doesn't double-drop
+    this.markHouseDeliveredVisual(targetHouse);
+
+    if (targetHouse.isChallengeHouse) {
+      this.paused = true;
+      this.callbacks.onRequestDeliveryChallenge(targetHouse.id, targetHouse.label);
+    } else {
+      this.presentsDelivered += 1;
+      this.comboCount += 1;
+      festiveAudio.playGiftDelivered();
+      this.callbacks.onGiftDeliveredDirect(targetHouse.id);
+    }
+
+    this.emitHud();
+    return true;
+  }
+
+  public completeDeliveryChallenge(houseId: string, wasCorrect: boolean) {
+    this.presentsDelivered += 1;
+    if (wasCorrect) {
+      this.comboCount += 1;
+      festiveAudio.playGiftDelivered();
+    } else {
+      this.comboCount = 0;
+    }
+    const house = this.houses.find((h) => h.id === houseId);
+    if (house) {
+      this.markHouseDeliveredVisual(house);
+    }
+    this.paused = false;
+    this.emitHud();
+  }
+
+  public unlockPortal(portalId: string) {
+    const portal = this.portals.find((p) => p.id === portalId);
+    if (portal && !portal.unlocked) {
+      portal.unlocked = true;
+      portal.barrierMesh.visible = false;
+      this.portalsUnlocked += 1;
+      festiveAudio.playPortalUnlock();
+    }
+    // Gently push sleigh past the portal plane so it doesn't re-trigger
+    this.sleighPos.z -= 4.5;
+    this.paused = false;
+    this.emitHud();
+  }
+
+  private markHouseDeliveredVisual(house: HouseEntity) {
+    house.delivered = true;
+    house.beaconBeam.visible = false;
+    const ringMat = house.beaconRing.material as THREE.MeshStandardMaterial;
+    ringMat.color.setHex(0x10b981);
+    ringMat.emissive.setHex(0x10b981);
+    ringMat.emissiveIntensity = 1.4;
+  }
+
+  private findNearestDeliverableHouse(): HouseEntity | null {
+    let best: HouseEntity | null = null;
+    let bestDist = 34;
+    for (const h of this.houses) {
+      if (h.delivered) continue;
+      const dz = Math.abs(h.position.z - this.sleighPos.z);
+      const dx = Math.abs(h.position.x - this.sleighPos.x);
+      if (dz < 24 && dx < 24) {
+        const d = Math.hypot(dx, dz);
+        if (d < bestDist) {
+          bestDist = d;
+          best = h;
+        }
+      }
+    }
+    return best;
+  }
+
+  private tick = () => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const rawDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const dt = Math.min(rawDt, 0.05);
+    this.elapsed += dt;
+
+    this.updateScene(dt);
+    this.renderer.render(this.scene, this.camera);
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updateScene(dt: number) {
+    if (!this.sleighRig) return;
+
+    // Animate reindeer gallop legs smoothly
+    const gallopFreq = this.mode === 'flight' && !this.paused ? 10 : 4.5;
+    this.sleighRig.reindeerLegs.forEach((leg, idx) => {
+      leg.rotation.x = Math.sin(this.elapsed * gallopFreq + idx * 1.45) * 0.48;
+    });
+
+    // Keep sky dome centered on sleigh
+    this.skyDome.position.copy(this.sleighPos);
+
+    // Update sky snow/sparkles gently drifting around sleigh
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      let sy = this.snowPositions[i * 3 + 1] - dt * 1.8;
+      if (sy < 1.5) sy = 34;
+      this.snowPositions[i * 3 + 1] = sy;
+      if (this.snowPositions[i * 3 + 2] > this.sleighPos.z + 35) {
+        this.snowPositions[i * 3 + 2] = this.sleighPos.z - 85;
+      }
+    }
+    this.snowPoints.geometry.attributes.position.needsUpdate = true;
+
+    if (this.mode === 'showcase') {
+      // Turntable showcase around the sleigh hovering majestically above Mato Grosso
+      this.showcaseAngle += dt * 0.32;
+      const hoverY = 11.5 + Math.sin(this.elapsed * 2.1) * 0.45;
+      this.sleighRig.group.position.set(0, hoverY, 0);
+      this.sleighRig.group.rotation.set(0, 0, Math.sin(this.elapsed * 1.3) * 0.05);
+
+      const radius = 11.8;
+      _camTargetPos.set(
+        Math.sin(this.showcaseAngle) * radius,
+        hoverY + 3.4,
+        Math.cos(this.showcaseAngle) * radius - 1.2,
+      );
+      this.camera.position.lerp(_camTargetPos, 1 - Math.exp(-5 * dt));
+      _camLookAt.set(0, hoverY + 0.8, -1.2);
+      this.camera.lookAt(_camLookAt);
+
+      this.keyLight.position.set(24, 42, 24);
+      this.keyLight.target.position.set(0, hoverY, 0);
+      return;
+    }
+
+    // Active flight updates (skip physics when paused for modal/challenge)
+    if (!this.paused) {
+      const moveLeft = this.keys.has('ArrowLeft') || this.keys.has('KeyA') || this.virtualInput.left;
+      const moveRight = this.keys.has('ArrowRight') || this.keys.has('KeyD') || this.virtualInput.right;
+      const moveUp = this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.virtualInput.up;
+      const moveDown = this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.virtualInput.down;
+      const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.boost;
+
+      const lateralSpeed = 20;
+      const verticalSpeed = 12;
+      if (moveLeft) this.targetX -= lateralSpeed * dt;
+      if (moveRight) this.targetX += lateralSpeed * dt;
+      if (moveUp) this.targetY += verticalSpeed * dt;
+      if (moveDown) this.targetY -= verticalSpeed * dt;
+
+      this.targetX = THREE.MathUtils.clamp(this.targetX, -19, 19);
+      this.targetY = THREE.MathUtils.clamp(this.targetY, 6.2, 21);
+
+      const targetSpeed = boost ? 38 : 24 + this.currentMission.index * 1.4;
+      this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 4.5, dt);
+
+      const prevX = this.sleighPos.x;
+      const prevY = this.sleighPos.y;
+      this.sleighPos.x = THREE.MathUtils.damp(this.sleighPos.x, this.targetX, 6.5, dt);
+      this.sleighPos.y = THREE.MathUtils.damp(this.sleighPos.y, this.targetY, 6.0, dt);
+      this.sleighPos.z -= this.currentSpeed * dt;
+
+      const dx = (this.sleighPos.x - prevX) / Math.max(dt, 0.001);
+      const dy = (this.sleighPos.y - prevY) / Math.max(dt, 0.001);
+      const desiredRoll = THREE.MathUtils.clamp(-dx * 0.028, -0.42, 0.42);
+      const desiredPitch = THREE.MathUtils.clamp(dy * 0.025, -0.25, 0.25);
+
+      this.rollAngle = THREE.MathUtils.damp(this.rollAngle, desiredRoll, 7.5, dt);
+      this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, desiredPitch, 7.5, dt);
+
+      if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+      if (this.wobbleTimer > 0) this.wobbleTimer = Math.max(0, this.wobbleTimer - dt);
+
+      const wobble = this.wobbleTimer > 0 ? Math.sin(this.elapsed * 32) * 0.22 * this.wobbleTimer : 0;
+      const bob = Math.sin(this.elapsed * 3.1) * 0.18;
+
+      this.sleighRig.group.position.set(this.sleighPos.x, this.sleighPos.y + bob, this.sleighPos.z);
+      this.sleighRig.group.rotation.set(this.pitchAngle, 0, this.rollAngle + wobble);
+
+      // Update magical sparkle trail behind sleigh runners
+      this.trailCursor = (this.trailCursor + 1) % TRAIL_COUNT;
+      this.trailPositions[this.trailCursor * 3] = this.sleighPos.x + (Math.random() - 0.5) * 1.4;
+      this.trailPositions[this.trailCursor * 3 + 1] = this.sleighPos.y + 0.35 + (Math.random() - 0.5) * 0.5;
+      this.trailPositions[this.trailCursor * 3 + 2] = this.sleighPos.z + 2.0;
+      this.trailPoints.geometry.attributes.position.needsUpdate = true;
+
+      // Update flying gift ballistic arcs
+      for (let i = this.flyingGifts.length - 1; i >= 0; i--) {
+        const g = this.flyingGifts[i];
+        g.progress += dt * 1.85;
+        if (g.progress >= 1) {
+          this.scene.remove(g.mesh);
+          this.flyingGifts.splice(i, 1);
+        } else {
+          const t = g.progress;
+          g.mesh.position.lerpVectors(g.start, g.target, t);
+          g.mesh.position.y += Math.sin(t * Math.PI) * 4.5;
+          g.mesh.rotation.y += dt * 7;
+          g.mesh.rotation.x += dt * 5;
+        }
+      }
+
+      // Animate obstacles & check collisions
+      for (const obs of this.obstacles) {
+        obs.position.x = obs.baseX + Math.sin(this.elapsed * obs.swaySpeed + obs.phase) * obs.swayRange;
+        obs.position.y = obs.baseY + Math.cos(this.elapsed * obs.swaySpeed * 0.7 + obs.phase) * 1.1;
+        obs.group.position.copy(obs.position);
+        obs.group.rotation.y += dt * 0.65;
+
+        if (obs.hitCooldown > 0) obs.hitCooldown -= dt;
+
+        if (this.invulnTimer <= 0 && obs.hitCooldown <= 0) {
+          _vecA.copy(this.sleighPos);
+          _vecB.copy(obs.position);
+          if (_vecA.distanceTo(_vecB) < obs.radius + 1.35) {
+            obs.hitCooldown = 2.0;
+            this.invulnTimer = 1.6;
+            this.wobbleTimer = 0.8;
+            this.comboCount = 0;
+            this.shieldHealth = Math.max(25, this.shieldHealth - 15);
+            festiveAudio.playObstacleBump();
+          }
+        }
+      }
+
+      // Rotate house beacons
+      for (const h of this.houses) {
+        h.beaconRing.rotation.z += dt * 1.4;
+      }
+
+      // Check Ortografia & Gramática Portals
+      for (const portal of this.portals) {
+        if (!portal.unlocked && Math.abs(this.sleighPos.z - portal.zPosition) < 4.2) {
+          this.paused = true;
+          this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
+          this.emitHud();
+          break;
+        }
+      }
+
+      // Check End of Route (crossing historic Mato Grosso Landmark)
+      if (!this.missionFinishedTriggered && this.sleighPos.z <= this.landmarkZ + 14) {
+        this.missionFinishedTriggered = true;
+        this.paused = true;
+        festiveAudio.playMissionComplete();
+        this.callbacks.onMissionReachedEnd({
+          presentsDelivered: this.presentsDelivered,
+          portalsUnlocked: this.portalsUnlocked,
+        });
+      }
+    }
+
+    // Damped third-person / cinematic / cockpit camera tracking
+    if (this.cameraMode === 'chase') {
+      _camTargetPos.set(this.sleighPos.x * 0.72, this.sleighPos.y + 4.8, this.sleighPos.z + 11.8);
+      _camLookAt.set(this.sleighPos.x * 0.85, this.sleighPos.y + 0.6, this.sleighPos.z - 14);
+    } else if (this.cameraMode === 'cinematic') {
+      _camTargetPos.set(this.sleighPos.x * 0.55 + 7.5, this.sleighPos.y + 6.4, this.sleighPos.z + 14.5);
+      _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.4, this.sleighPos.z - 12);
+    } else {
+      // Cockpit view right behind Santa & Avatar looking over reindeer
+      _camTargetPos.set(this.sleighPos.x, this.sleighPos.y + 2.45, this.sleighPos.z + 1.9);
+      _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.9, this.sleighPos.z - 22);
+    }
+
+    const camFactor = 1 - Math.exp(-6.5 * dt);
+    this.camera.position.lerp(_camTargetPos, camFactor);
+    this.camera.lookAt(_camLookAt);
+
+    // Subtle speed-reactive FOV widening
+    const targetFov = this.currentSpeed > 30 ? 65 : 58;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Follow directional shadow light with sleigh for crisp tight shadows
+    this.keyLight.position.set(this.sleighPos.x + 26, 44, this.sleighPos.z + 18);
+    this.keyLight.target.position.set(this.sleighPos.x, 4, this.sleighPos.z - 10);
+
+    // Throttled HUD updates (~10Hz) so React stays silky smooth
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.1) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private emitHud() {
+    const progressRatio = THREE.MathUtils.clamp(
+      Math.abs(this.sleighPos.z) / Math.abs(this.landmarkZ + 14),
+      0,
+      1,
+    );
+    const nearbyHouse = this.findNearestDeliverableHouse();
+    const nearLandmark = Math.abs(this.sleighPos.z - this.landmarkZ) < 95;
+
+    // Closest upcoming undelivered house ahead of sleigh (flight moves toward -Z)
+    let closestHouse: HouseEntity | null = null;
+    let closestHouseDz = Infinity;
+    for (const h of this.houses) {
+      if (h.delivered) continue;
+      const forwardDist = this.sleighPos.z - h.position.z;
+      if (forwardDist >= -6 && forwardDist < closestHouseDz) {
+        closestHouseDz = forwardDist;
+        closestHouse = h;
+      }
+    }
+
+    let nextHouseCue: FlightHUDState['nextHouseCue'] = null;
+    if (closestHouse) {
+      const dx = closestHouse.position.x - this.sleighPos.x;
+      const dz = Math.max(1, this.sleighPos.z - closestHouse.position.z);
+      const distanceM = Math.max(1, Math.round(Math.hypot(dx, dz)));
+      const direction: 'left' | 'center' | 'right' =
+        dx < -4.5 ? 'left' : dx > 4.5 ? 'right' : 'center';
+      const angleDeg = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(dx, dz)), -58, 58);
+      nextHouseCue = {
+        kind: 'house',
+        label: closestHouse.label,
+        isChallenge: closestHouse.isChallengeHouse,
+        distanceM,
+        direction,
+        angleDeg,
+      };
+    }
+
+    // Closest upcoming locked Ortografia/Gramática portal ahead of sleigh
+    let closestPortal: PortalEntity | null = null;
+    let closestPortalDz = Infinity;
+    for (const p of this.portals) {
+      if (p.unlocked) continue;
+      const forwardDist = this.sleighPos.z - p.zPosition;
+      if (forwardDist >= -2 && forwardDist < closestPortalDz) {
+        closestPortalDz = forwardDist;
+        closestPortal = p;
+      }
+    }
+
+    let nextPortalCue: FlightHUDState['nextPortalCue'] = null;
+    if (closestPortal) {
+      const dx = -this.sleighPos.x; // portal gate centers on x = 0
+      const dz = Math.max(1, this.sleighPos.z - closestPortal.zPosition);
+      const distanceM = Math.max(1, Math.round(Math.hypot(dx, dz)));
+      const direction: 'left' | 'center' | 'right' =
+        dx < -7 ? 'left' : dx > 7 ? 'right' : 'center';
+      const angleDeg = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan2(dx, dz)), -45, 45);
+      nextPortalCue = {
+        kind: 'portal',
+        label: closestPortal.label,
+        distanceM,
+        direction,
+        angleDeg,
+      };
+    }
+
+    this.callbacks.onHudUpdate({
+      cityIndex: this.currentMission.index,
+      cityName: this.currentMission.name,
+      landmarkName: this.currentMission.landmarkName,
+      progressRatio,
+      speedKmh: Math.round(this.currentSpeed * 4.8),
+      altitudeM: Math.round(this.sleighPos.y * 8.5),
+      presentsDelivered: this.presentsDelivered,
+      presentsRequired: this.currentMission.requiredDeliveries,
+      portalsUnlocked: this.portalsUnlocked,
+      portalsTotal: this.portals.length,
+      shieldHealth: this.shieldHealth,
+      canDropGift: Boolean(nearbyHouse),
+      nearbyHouseLabel: nearbyHouse
+        ? nearbyHouse.isChallengeHouse
+          ? `${nearbyHouse.label} (Desafio BNCC)`
+          : nearbyHouse.label
+        : null,
+      nearbyLandmarkBanner: nearLandmark ? this.currentMission.landmarkName : null,
+      comboCount: this.comboCount,
+      paused: this.paused,
+      nextHouseCue,
+      nextPortalCue,
+    });
+  }
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (this.mode === 'flight' && !this.paused) {
+        e.preventDefault();
+      }
+    }
+    this.keys.add(e.code);
+    if (e.code === 'Space' && this.mode === 'flight' && !this.paused) {
+      this.triggerGiftDrop();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private handleResize = () => {
+    if (this.disposed) return;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+
+    this.clearWorld();
+    if (this.sleighRig) this.sleighRig.dispose();
+
+    this.woodTex.dispose();
+    this.roadTex.dispose();
+    this.contactShadowTex.dispose();
+    this.sparkleTex.dispose();
+    if (this.groundTex) this.groundTex.dispose();
+    if (this.skyTex) this.skyTex.dispose();
+    this.envRT.dispose();
+
+    this.trailPoints.geometry.dispose();
+    (this.trailPoints.material as THREE.Material).dispose();
+    this.snowPoints.geometry.dispose();
+    (this.snowPoints.material as THREE.Material).dispose();
+
+    this.skyDome.geometry.dispose();
+    (this.skyDome.material as THREE.Material).dispose();
+
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

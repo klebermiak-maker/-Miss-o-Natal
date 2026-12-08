@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AchievementToast } from './components/AchievementToast';
+import { ChallengeModal } from './components/ChallengeModal';
+import { EducationalDashboard } from './components/EducationalDashboard';
+import { FlightHUD } from './components/FlightHUD';
+import { MissionSummaryModal } from './components/MissionSummaryModal';
+import { OnboardingModal } from './components/OnboardingModal';
+import { RouteMapModal } from './components/RouteMapModal';
+import { SleighGarageModal } from './components/SleighGarageModal';
+import {
+  findNewlyUnlockedAchievements,
+  type AchievementDefinition,
+} from './data/achievements';
+import { pickQuestionForGrade, shuffleArray } from './data/bnccQuestions';
+import { DEFAULT_PROGRESS } from './data/customization';
+import { getTodayDateKey } from './data/dailyTips';
+import { MATO_GROSSO_MISSIONS } from './data/missions';
+import { festiveAudio } from './game/audio';
+import { FlightEngine } from './game/FlightEngine';
+import type {
+  ActiveChallengePayload,
+  ActiveScreen,
+  AttemptRecord,
+  AvatarConfig,
+  CameraMode,
+  FlightHUDState,
+  GradeLevel,
+  MissionCity,
+  MissionSummary,
+  PlayerProgress,
+  SleighUpgradeItem,
+} from './types/game';
+
+const STORAGE_KEY = 'natal_mato_grosso_3d_progress_v1';
+
+function loadSavedProgress(): PlayerProgress {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_PROGRESS;
+    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+    return {
+      ...DEFAULT_PROGRESS,
+      ...parsed,
+      avatar: { ...DEFAULT_PROGRESS.avatar, ...(parsed.avatar || {}) },
+      sleigh: { ...DEFAULT_PROGRESS.sleigh, ...(parsed.sleigh || {}) },
+      unlockedSleighItems: Array.isArray(parsed.unlockedSleighItems)
+        ? parsed.unlockedSleighItems
+        : DEFAULT_PROGRESS.unlockedSleighItems,
+      completedCityIds: Array.isArray(parsed.completedCityIds) ? parsed.completedCityIds : [],
+      attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
+      unlockedAchievementIds: Array.isArray(parsed.unlockedAchievementIds)
+        ? parsed.unlockedAchievementIds
+        : [],
+    };
+  } catch {
+    return DEFAULT_PROGRESS;
+  }
+}
+
+export default function App() {
+  const [progress, setProgress] = useState<PlayerProgress>(loadSavedProgress);
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() =>
+    loadSavedProgress().onboarded ? 'route_map' : 'onboarding',
+  );
+  const [activeCityIndex, setActiveCityIndex] = useState<number>(() =>
+    Math.min(loadSavedProgress().unlockedCityIndex, MATO_GROSSO_MISSIONS.length - 1),
+  );
+  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const appContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [hud, setHud] = useState<FlightHUDState>(() => ({
+    cityIndex: 0,
+    cityName: MATO_GROSSO_MISSIONS[0].name,
+    landmarkName: MATO_GROSSO_MISSIONS[0].landmarkName,
+    progressRatio: 0,
+    speedKmh: 115,
+    altitudeM: 95,
+    presentsDelivered: 0,
+    presentsRequired: MATO_GROSSO_MISSIONS[0].requiredDeliveries,
+    portalsUnlocked: 0,
+    portalsTotal: 2,
+    shieldHealth: 100,
+    canDropGift: false,
+    nearbyHouseLabel: null,
+    nearbyLandmarkBanner: null,
+    comboCount: 0,
+    paused: false,
+  }));
+
+  const [activeChallenge, setActiveChallenge] = useState<ActiveChallengePayload | null>(null);
+  const [missionSummary, setMissionSummary] = useState<MissionSummary | null>(null);
+  const [achievementQueue, setAchievementQueue] = useState<AchievementDefinition[]>([]);
+
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<FlightEngine | null>(null);
+  const progressRef = useRef<PlayerProgress>(progress);
+  const activeCityRef = useRef<MissionCity>(MATO_GROSSO_MISSIONS[activeCityIndex]);
+  const usedQuestionsRef = useRef<Set<string>>(new Set());
+  const deliverySubjectBagRef = useRef<Array<'portugues' | 'matematica' | 'ortografia_gramatica'>>([]);
+  const missionStatsRef = useRef<{ questionsCorrect: number; questionsTotal: number }>({
+    questionsCorrect: 0,
+    questionsTotal: 0,
+  });
+
+  useEffect(() => {
+    progressRef.current = progress;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    // Automatically unlock any newly achieved medals & award bonus stars
+    const newlyUnlocked = findNewlyUnlockedAchievements(progress);
+    if (newlyUnlocked.length > 0) {
+      const bonusStars = newlyUnlocked.reduce((sum, item) => sum + item.rewardStars, 0);
+      const newIds = newlyUnlocked.map((item) => item.id);
+      festiveAudio.playPortalUnlock();
+      setProgress((prev) => ({
+        ...prev,
+        stars: prev.stars + bonusStars,
+        totalStarsEarned: prev.totalStarsEarned + bonusStars,
+        unlockedAchievementIds: Array.from(new Set([...prev.unlockedAchievementIds, ...newIds])),
+      }));
+      setAchievementQueue((prev) => [...prev, ...newlyUnlocked]);
+    }
+  }, [progress]);
+
+  // Auto-dismiss current achievement toast after 5 seconds
+  useEffect(() => {
+    if (achievementQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setAchievementQueue((prev) => prev.slice(1));
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [achievementQueue]);
+
+  useEffect(() => {
+    activeCityRef.current = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
+  }, [activeCityIndex]);
+
+  // Mount WebGL FlightEngine ONCE in an isolated container so UI state updates never tear down the 3D canvas
+  useEffect(() => {
+    const mountEl = canvasMountRef.current;
+    if (!mountEl) return;
+
+    const initialCity = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
+
+    const engine = new FlightEngine(
+      mountEl,
+      initialCity,
+      progressRef.current.sleigh,
+      progressRef.current.avatar,
+      {
+        onHudUpdate: (nextHud) => {
+          setHud(nextHud);
+        },
+        onGiftDeliveredDirect: () => {
+          setProgress((prev) => ({
+            ...prev,
+            stars: prev.stars + 15,
+            totalStarsEarned: prev.totalStarsEarned + 15,
+            totalPresentsDelivered: prev.totalPresentsDelivered + 1,
+          }));
+        },
+        onRequestDeliveryChallenge: (houseId, houseLabel) => {
+          if (deliverySubjectBagRef.current.length === 0) {
+            deliverySubjectBagRef.current = shuffleArray([
+              'portugues',
+              'matematica',
+              'portugues',
+              'matematica',
+              'ortografia_gramatica',
+            ]);
+          }
+          const subject = deliverySubjectBagRef.current.pop() || 'portugues';
+          const question = pickQuestionForGrade(
+            progressRef.current.grade,
+            subject,
+            usedQuestionsRef.current,
+          );
+          usedQuestionsRef.current.add(question.id);
+          setActiveChallenge({
+            kind: 'delivery',
+            entityId: houseId,
+            question,
+            title: `Entrega Especial · ${houseLabel}`,
+            subtitle: 'Resolva o desafio da BNCC para concluir a entrega e ganhar estrelas natalinas!',
+          });
+        },
+        onRequestPortalChallenge: (portalId, portalLabel) => {
+          const question = pickQuestionForGrade(
+            progressRef.current.grade,
+            'ortografia_gramatica',
+            usedQuestionsRef.current,
+          );
+          usedQuestionsRef.current.add(question.id);
+          setActiveChallenge({
+            kind: 'portal',
+            entityId: portalId,
+            question,
+            title: portalLabel,
+            subtitle: 'Vença o desafio de Ortografia e Gramática para desbloquear a passagem!',
+          });
+        },
+        onMissionReachedEnd: ({ presentsDelivered, portalsUnlocked }) => {
+          const city = activeCityRef.current;
+          const bonusForDeliveries = presentsDelivered * 15;
+          const starsEarned = city.rewardStars + bonusForDeliveries;
+          const nextUnlocked = Math.min(
+            MATO_GROSSO_MISSIONS.length - 1,
+            Math.max(progressRef.current.unlockedCityIndex, city.index + 1),
+          );
+
+          setProgress((prev) => {
+            const completed = prev.completedCityIds.includes(city.id)
+              ? prev.completedCityIds
+              : [...prev.completedCityIds, city.id];
+            return {
+              ...prev,
+              stars: prev.stars + starsEarned,
+              totalStarsEarned: prev.totalStarsEarned + starsEarned,
+              unlockedCityIndex: nextUnlocked,
+              completedCityIds: completed,
+            };
+          });
+
+          setMissionSummary({
+            city,
+            presentsDelivered,
+            portalsUnlocked,
+            questionsCorrect: missionStatsRef.current.questionsCorrect,
+            questionsTotal: missionStatsRef.current.questionsTotal,
+            starsEarned,
+            isFinalJourneyComplete: city.index === MATO_GROSSO_MISSIONS.length - 1,
+          });
+        },
+      },
+    );
+
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep 3D sleigh & avatar synchronized whenever customization changes
+  useEffect(() => {
+    engineRef.current?.updateCustomization(progress.sleigh, progress.avatar);
+  }, [progress.sleigh, progress.avatar]);
+
+  // Switch engine between turntable showcase mode and active flight based on current screen
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (activeScreen === 'flight') {
+      engine.setMode('flight');
+      engine.setPaused(Boolean(activeChallenge || missionSummary));
+    } else if (activeScreen === 'garage' || activeScreen === 'onboarding' || activeScreen === 'avatar') {
+      engine.setMode('showcase');
+    } else {
+      engine.setPaused(true);
+    }
+  }, [activeScreen, activeChallenge, missionSummary]);
+
+  const enterFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) return;
+    const target = (appContainerRef.current || document.documentElement) as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (typeof target.requestFullscreen === 'function') {
+        void target.requestFullscreen().catch(() => {});
+      } else if (typeof target.webkitRequestFullscreen === 'function') {
+        target.webkitRequestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen restrictions in embedded contexts
+    }
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (typeof doc.exitFullscreen === 'function') {
+          void doc.exitFullscreen().catch(() => {});
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          doc.webkitExitFullscreen();
+        }
+      } else {
+        enterFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen restrictions
+    }
+  }, [enterFullscreen]);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'KeyF' && document.activeElement?.tagName !== 'INPUT') {
+        handleToggleFullscreen();
+      }
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [handleToggleFullscreen]);
+
+  const startMission = useCallback(
+    (city: MissionCity) => {
+      enterFullscreen();
+      setActiveCityIndex(city.index);
+      activeCityRef.current = city;
+      missionStatsRef.current = { questionsCorrect: 0, questionsTotal: 0 };
+      setMissionSummary(null);
+      setActiveChallenge(null);
+      setActiveScreen('flight');
+      engineRef.current?.loadMission(city, 'flight');
+    },
+    [enterFullscreen],
+  );
+
+  const handleOnboardingComplete = useCallback(
+    (grade: GradeLevel, avatar: AvatarConfig) => {
+      const wasOnboarded = progressRef.current.onboarded;
+      setProgress((prev) => ({
+        ...prev,
+        onboarded: true,
+        grade,
+        avatar,
+      }));
+      if (!wasOnboarded) {
+        startMission(MATO_GROSSO_MISSIONS[0]);
+      } else {
+        setActiveScreen('flight');
+      }
+    },
+    [startMission],
+  );
+
+  const handleChallengeResolve = useCallback(
+    ({ correctOnFirstTry, attemptsUsed }: { correctOnFirstTry: boolean; attemptsUsed: number }) => {
+      if (!activeChallenge) return;
+      const { question, kind, entityId } = activeChallenge;
+      const reward = correctOnFirstTry ? 45 : 25;
+
+      missionStatsRef.current.questionsTotal += 1;
+      if (correctOnFirstTry) {
+        missionStatsRef.current.questionsCorrect += 1;
+      }
+
+      const record: AttemptRecord = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: Date.now(),
+        questionId: question.id,
+        grade: question.grade,
+        subject: question.subject,
+        bnccCode: question.bnccCode,
+        bnccSkill: question.bnccSkill,
+        cityName: activeCityRef.current.name,
+        correct: correctOnFirstTry,
+        attemptsUsed,
+      };
+
+      setProgress((prev) => {
+        const nextStreak = correctOnFirstTry ? prev.currentStreak + 1 : 0;
+        return {
+          ...prev,
+          stars: prev.stars + reward,
+          totalStarsEarned: prev.totalStarsEarned + reward,
+          totalPresentsDelivered:
+            kind === 'delivery' ? prev.totalPresentsDelivered + 1 : prev.totalPresentsDelivered,
+          currentStreak: nextStreak,
+          bestStreak: Math.max(prev.bestStreak, nextStreak),
+          attempts: [record, ...prev.attempts].slice(0, 120),
+        };
+      });
+
+      setActiveChallenge(null);
+
+      if (kind === 'delivery') {
+        engineRef.current?.completeDeliveryChallenge(entityId, correctOnFirstTry);
+      } else {
+        engineRef.current?.unlockPortal(entityId);
+      }
+    },
+    [activeChallenge],
+  );
+
+  const handleUnlockOrEquipSleigh = useCallback((item: SleighUpgradeItem) => {
+    setProgress((prev) => {
+      const alreadyUnlocked = prev.unlockedSleighItems.includes(item.id);
+      if (!alreadyUnlocked && prev.stars < item.cost) {
+        return prev;
+      }
+      if (!alreadyUnlocked) {
+        festiveAudio.playPurchase();
+      }
+      const nextSleigh = { ...prev.sleigh };
+      if (item.category === 'hull') nextSleigh.hullId = item.id;
+      else if (item.category === 'runner') nextSleigh.runnerId = item.id;
+      else if (item.category === 'trail') nextSleigh.trailId = item.id;
+      else nextSleigh.wingId = item.id;
+
+      return {
+        ...prev,
+        stars: alreadyUnlocked ? prev.stars : prev.stars - item.cost,
+        unlockedSleighItems: alreadyUnlocked
+          ? prev.unlockedSleighItems
+          : [...prev.unlockedSleighItems, item.id],
+        sleigh: nextSleigh,
+      };
+    });
+  }, []);
+
+  const handleCycleCamera = useCallback(() => {
+    setCameraMode((prev) => {
+      const order: CameraMode[] = ['chase', 'cinematic', 'cockpit'];
+      const next = order[(order.indexOf(prev) + 1) % order.length];
+      engineRef.current?.setCameraMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      festiveAudio.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    const nextPaused = !hud.paused;
+    engineRef.current?.setPaused(nextPaused);
+  }, [hud.paused]);
+
+  const handleChangeGrade = useCallback((grade: GradeLevel) => {
+    setProgress((prev) => ({ ...prev, grade }));
+  }, []);
+
+  const todayDateKey = getTodayDateKey();
+  const claimedDailyTipToday = progress.lastDailyTipClaimDate === todayDateKey;
+
+  const handleClaimDailyTipBonus = useCallback(() => {
+    const today = getTodayDateKey();
+    setProgress((prev) => {
+      if (prev.lastDailyTipClaimDate === today) return prev;
+      festiveAudio.playCorrectAnswer();
+      return {
+        ...prev,
+        stars: prev.stars + 15,
+        totalStarsEarned: prev.totalStarsEarned + 15,
+        lastDailyTipClaimDate: today,
+      };
+    });
+  }, []);
+
+  return (
+    <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
+      {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
+      <div ref={canvasMountRef} className="fixed inset-0 z-0 w-full h-full" />
+
+      {/* Active Flight HUD */}
+      {activeScreen === 'flight' && !activeChallenge && !missionSummary && (
+        <FlightHUD
+          hud={hud}
+          stars={progress.stars}
+          grade={progress.grade}
+          avatar={progress.avatar}
+          cameraMode={cameraMode}
+          muted={muted}
+          isFullscreen={isFullscreen}
+          onDropGift={() => engineRef.current?.triggerGiftDrop()}
+          onTogglePause={handleTogglePause}
+          onCycleCamera={handleCycleCamera}
+          onToggleMute={handleToggleMute}
+          onToggleFullscreen={handleToggleFullscreen}
+          onOpenMap={() => setActiveScreen('route_map')}
+          onOpenGarage={() => setActiveScreen('garage')}
+          onOpenAvatar={() => setActiveScreen('avatar')}
+          onOpenDashboard={() => setActiveScreen('dashboard')}
+          onVirtualInput={(patch) => engineRef.current?.setVirtualInput(patch)}
+        />
+      )}
+
+      {/* Initial Grade Selection & Avatar Customization Onboarding */}
+      {activeScreen === 'onboarding' && (
+        <OnboardingModal
+          mode="onboarding"
+          initialGrade={progress.grade}
+          initialAvatar={progress.avatar}
+          claimedDailyTipToday={claimedDailyTipToday}
+          onClaimDailyTipBonus={handleClaimDailyTipBonus}
+          onComplete={handleOnboardingComplete}
+        />
+      )}
+
+      {/* Standalone Avatar Editor */}
+      {activeScreen === 'avatar' && (
+        <OnboardingModal
+          mode="edit_avatar"
+          initialGrade={progress.grade}
+          initialAvatar={progress.avatar}
+          onComplete={handleOnboardingComplete}
+          onCancel={() => setActiveScreen('flight')}
+        />
+      )}
+
+      {/* Mato Grosso Route Map (Itaúba -> Cuiabá) */}
+      {activeScreen === 'route_map' && (
+        <RouteMapModal
+          unlockedCityIndex={progress.unlockedCityIndex}
+          completedCityIds={progress.completedCityIds}
+          activeCityIndex={activeCityIndex}
+          claimedDailyTipToday={claimedDailyTipToday}
+          onClaimDailyTipBonus={handleClaimDailyTipBonus}
+          onSelectMission={startMission}
+          onClose={() => setActiveScreen('flight')}
+        />
+      )}
+
+      {/* Sleigh Customization Workshop (Live 3D Showcase) */}
+      {activeScreen === 'garage' && (
+        <SleighGarageModal
+          stars={progress.stars}
+          sleigh={progress.sleigh}
+          unlockedIds={progress.unlockedSleighItems}
+          onUnlockOrEquip={handleUnlockOrEquipSleigh}
+          onClose={() => setActiveScreen('flight')}
+        />
+      )}
+
+      {/* BNCC Educational Performance Dashboard */}
+      {activeScreen === 'dashboard' && (
+        <EducationalDashboard
+          progress={progress}
+          onChangeGrade={handleChangeGrade}
+          onClose={() => setActiveScreen('flight')}
+        />
+      )}
+
+      {/* BNCC Delivery & Spelling/Grammar Portal Challenge Modal */}
+      {activeChallenge && (
+        <ChallengeModal
+          key={activeChallenge.entityId + activeChallenge.question.id}
+          challenge={activeChallenge}
+          onResolve={handleChallengeResolve}
+        />
+      )}
+
+      {/* Mission Complete & Journey Complete Celebration Modal */}
+      {missionSummary && (
+        <MissionSummaryModal
+          summary={missionSummary}
+          hasNextCity={missionSummary.city.index < MATO_GROSSO_MISSIONS.length - 1}
+          onNextCity={() => {
+            const nextCity = MATO_GROSSO_MISSIONS[missionSummary.city.index + 1];
+            if (nextCity) startMission(nextCity);
+          }}
+          onReplayCity={() => startMission(missionSummary.city)}
+          onOpenGarage={() => {
+            setMissionSummary(null);
+            setActiveScreen('garage');
+          }}
+          onOpenDashboard={() => {
+            setMissionSummary(null);
+            setActiveScreen('dashboard');
+          }}
+        />
+      )}
+      {/* Newly Unlocked Achievement Notification */}
+      {achievementQueue.length > 0 && (
+        <AchievementToast
+          achievement={achievementQueue[0]}
+          onViewDashboard={() => {
+            setAchievementQueue((prev) => prev.slice(1));
+            setActiveScreen('dashboard');
+          }}
+          onDismiss={() => setAchievementQueue((prev) => prev.slice(1))}
+        />
+      )}
+    </div>
+  );
+}

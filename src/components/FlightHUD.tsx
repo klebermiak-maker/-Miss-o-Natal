@@ -1,0 +1,481 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  BarChart3,
+  Camera,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Gift,
+  KeyRound,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  Navigation2,
+  Paintbrush,
+  Pause,
+  Play,
+  Star,
+  User,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { AvatarConfig, CameraMode, FlightHUDState, GradeLevel } from '../types/game';
+import { AvatarPreview } from './AvatarPreview';
+
+interface FlightHUDProps {
+  hud: FlightHUDState;
+  stars: number;
+  grade: GradeLevel;
+  avatar: AvatarConfig;
+  cameraMode: CameraMode;
+  muted: boolean;
+  isFullscreen: boolean;
+  onDropGift: () => void;
+  onTogglePause: () => void;
+  onCycleCamera: () => void;
+  onToggleMute: () => void;
+  onToggleFullscreen: () => void;
+  onOpenMap: () => void;
+  onOpenGarage: () => void;
+  onOpenAvatar: () => void;
+  onOpenDashboard: () => void;
+  onVirtualInput: (patch: { left?: boolean; right?: boolean; up?: boolean; down?: boolean }) => void;
+}
+
+const CAMERA_LABEL: Record<CameraMode, string> = {
+  chase: 'Perseguição',
+  cinematic: 'Cinemática',
+  cockpit: 'Cabine',
+};
+
+export function FlightHUD({
+  hud,
+  stars,
+  grade,
+  avatar,
+  cameraMode,
+  muted,
+  isFullscreen,
+  onDropGift,
+  onTogglePause,
+  onCycleCamera,
+  onToggleMute,
+  onToggleFullscreen,
+  onOpenMap,
+  onOpenGarage,
+  onOpenAvatar,
+  onOpenDashboard,
+  onVirtualInput,
+}: FlightHUDProps) {
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  // Keyboard shortcut 'H' to toggle bottom control dock (Zen mode)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyH' && document.activeElement?.tagName !== 'INPUT') {
+        setDockCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const progressPct = Math.round(hud.progressRatio * 100);
+  const nextHouse = hud.nextHouseCue;
+  const nextPortal = hud.nextPortalCue;
+
+  const dirLabel = (dir: 'left' | 'center' | 'right') =>
+    dir === 'left' ? 'Esquerda' : dir === 'right' ? 'Direita' : 'À frente';
+
+  const showSideHouseGuide =
+    Boolean(nextHouse) &&
+    !hud.canDropGift &&
+    !hud.paused &&
+    nextHouse!.distanceM <= 120 &&
+    nextHouse!.direction !== 'center';
+
+  return (
+    <div className="fixed inset-0 z-20 pointer-events-none select-none">
+      {/* Minimal Top Bar: Left Route/Mission Info + Center Waypoint Compass + Right Score & Presents */}
+      <div className="flex items-start justify-between gap-3 p-4">
+        {/* Top-Left Compact Mission Strip */}
+        <div className="pointer-events-auto flex items-center gap-3 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-3.5 py-2.5 max-w-xs sm:max-w-sm">
+          <AvatarPreview avatar={avatar} size={36} className="rounded-lg shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs text-slate-300 truncate">
+              <span className="font-semibold text-slate-50 truncate">{hud.cityName}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-300 whitespace-nowrap">{grade}º Ano</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                {progressPct}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-36 sm:w-48 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-amber-400 rounded-full transition-all duration-200"
+                style={{ width: `${Math.max(progressPct, 4)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Top-Center Directional Navigation Guide (Next House & Next Portal) */}
+        {(nextHouse || nextPortal) && (
+          <div className="hidden lg:flex items-center gap-4 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2 text-xs">
+            {nextHouse && (
+              <div className="flex items-center gap-2.5 whitespace-nowrap">
+                <div
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center border shrink-0 ${
+                    nextHouse.isChallenge
+                      ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
+                      : 'bg-sky-500/15 border-sky-400/60 text-sky-300'
+                  }`}
+                >
+                  <Navigation2
+                    className="w-4 h-4 transition-transform duration-150"
+                    style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
+                  />
+                </div>
+                <div className="leading-tight">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                    <Gift
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'
+                      }`}
+                    />
+                    <span>{nextHouse.isChallenge ? 'Casa BNCC' : 'Casa de Entrega'}</span>
+                    <span className="text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      {nextHouse.distanceM} m
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {dirLabel(nextHouse.direction)} · {nextHouse.label}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {nextHouse && nextPortal && (
+              <div className="h-7 w-px bg-slate-700/80" aria-hidden="true" />
+            )}
+
+            {nextPortal && (
+              <div className="flex items-center gap-2.5 whitespace-nowrap">
+                <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-500/15 border border-rose-400/50 text-rose-300 shrink-0">
+                  <Navigation2
+                    className="w-4 h-4 transition-transform duration-150"
+                    style={{ transform: `rotate(${nextPortal.angleDeg}deg)` }}
+                  />
+                </div>
+                <div className="leading-tight">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Portal BNCC</span>
+                    <span className="text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono text-rose-300 tabular-nums">
+                      {nextPortal.distanceM} m
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {dirLabel(nextPortal.direction)} · Ortografia e Gramática
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Top-Right Compact Counters */}
+        <div className="pointer-events-auto flex items-center gap-4 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-4 py-2.5 text-xs font-medium text-slate-200">
+          <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+            <Gift className="w-4 h-4 text-rose-400" />
+            <span className="font-mono font-semibold text-white">
+              {hud.presentsDelivered}/{hud.presentsRequired}
+            </span>
+            <span className="hidden sm:inline text-slate-400">presentes</span>
+          </div>
+          <span className="text-slate-600" aria-hidden="true">
+            /
+          </span>
+          <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+            <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+            <span className="font-mono font-semibold text-amber-300">{stars}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Mobile/Tablet Directional Strip */}
+      {(nextHouse || nextPortal) && !hud.nearbyLandmarkBanner && (
+        <div className="lg:hidden flex justify-center px-4">
+          <div className="inline-flex items-center gap-3 rounded-xl bg-[#0c1322]/90 border border-slate-700/70 px-3.5 py-1.5 text-xs">
+            {nextHouse && (
+              <span className="inline-flex items-center gap-1.5 text-slate-100 whitespace-nowrap">
+                <Navigation2
+                  className={`w-3.5 h-3.5 ${nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'}`}
+                  style={{ transform: `rotate(${nextHouse.angleDeg}deg)` }}
+                />
+                <span>{dirLabel(nextHouse.direction)}</span>
+                <span className="font-mono text-amber-300 tabular-nums">{nextHouse.distanceM} m</span>
+              </span>
+            )}
+            {nextHouse && nextPortal && <span className="text-slate-600">/</span>}
+            {nextPortal && (
+              <span className="inline-flex items-center gap-1.5 text-slate-200 whitespace-nowrap">
+                <KeyRound className="w-3.5 h-3.5 text-rose-300" />
+                <span>Portal</span>
+                <span className="font-mono text-rose-300 tabular-nums">{nextPortal.distanceM} m</span>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Peripheral Left/Right Edge Arrow Indicator when approaching an off-center Delivery House */}
+      {showSideHouseGuide && nextHouse && nextHouse.direction === 'left' && (
+        <div
+          className={`fixed left-4 top-1/2 -translate-y-1/2 flex items-center gap-2 rounded-xl bg-[#0c1322]/90 px-3 py-2 border ${
+            nextHouse.isChallenge ? 'border-amber-400/70' : 'border-sky-400/70'
+          }`}
+        >
+          <ChevronLeft
+            className={`w-5 h-5 shrink-0 ${
+              nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'
+            }`}
+          />
+          <div className="leading-tight">
+            <div className="text-xs font-bold text-slate-50 whitespace-nowrap">
+              {nextHouse.isChallenge ? 'Casa BNCC' : 'Entrega'}
+            </div>
+            <div className="text-[11px] font-mono text-amber-300 tabular-nums whitespace-nowrap">
+              {nextHouse.distanceM} m
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSideHouseGuide && nextHouse && nextHouse.direction === 'right' && (
+        <div
+          className={`fixed right-4 top-1/2 -translate-y-1/2 flex items-center gap-2 rounded-xl bg-[#0c1322]/90 px-3 py-2 border ${
+            nextHouse.isChallenge ? 'border-amber-400/70' : 'border-sky-400/70'
+          }`}
+        >
+          <div className="leading-tight text-right">
+            <div className="text-xs font-bold text-slate-50 whitespace-nowrap">
+              {nextHouse.isChallenge ? 'Casa BNCC' : 'Entrega'}
+            </div>
+            <div className="text-[11px] font-mono text-amber-300 tabular-nums whitespace-nowrap">
+              {nextHouse.distanceM} m
+            </div>
+          </div>
+          <ChevronRight
+            className={`w-5 h-5 shrink-0 ${
+              nextHouse.isChallenge ? 'text-amber-400' : 'text-sky-400'
+            }`}
+          />
+        </div>
+      )}
+
+      {/* Contextual Landmark Arrival Banner (subtle, non-obstructive top center) */}
+      {hud.nearbyLandmarkBanner && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 rounded-xl bg-[#0c1322]/92 border border-amber-400/50 px-4 py-2 text-center">
+          <div className="text-[11px] font-medium text-amber-400">Marco Histórico de Mato Grosso</div>
+          <div className="text-sm font-bold text-slate-50 whitespace-nowrap">
+            {hud.nearbyLandmarkBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Contextual Gift Drop Prompt right above bottom dock */}
+      {hud.canDropGift && !hud.paused && (
+        <div className="fixed bottom-28 left-1/2 -translate-x-1/2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={onDropGift}
+            className="inline-flex items-center gap-2.5 px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-xl transition-transform active:scale-95 whitespace-nowrap"
+          >
+            <Gift className="w-4 h-4" />
+            Entregar Presente ({hud.nearbyHouseLabel}) · Espaço
+          </button>
+        </div>
+      )}
+
+      {/* Unified Collapsible Bottom Control Dock */}
+      <div
+        className={`fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(940px,95vw)] transition-transform duration-200 pointer-events-none ${
+          dockCollapsed ? 'translate-y-[calc(100%-28px)]' : 'translate-y-0'
+        }`}
+      >
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => setDockCollapsed((prev) => !prev)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1 rounded-t-lg bg-[#0c1322]/92 border border-b-0 border-slate-700/80 text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+          >
+            {dockCollapsed ? (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" />
+                Mostrar controles (H)
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" />
+                Ocultar controles (H)
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="pointer-events-auto rounded-2xl bg-[#0c1322]/94 border border-slate-700/80 px-3.5 py-2.5 shadow-2xl flex flex-wrap items-center justify-between gap-2.5">
+          {/* Flight D-Pad & Drop Gift */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onPointerDown={() => onVirtualInput({ left: true })}
+              onPointerUp={() => onVirtualInput({ left: false })}
+              onPointerLeave={() => onVirtualInput({ left: false })}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
+              aria-label="Mover para esquerda"
+              title="Esquerda (A ou Seta Esquerda)"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => onVirtualInput({ up: true })}
+              onPointerUp={() => onVirtualInput({ up: false })}
+              onPointerLeave={() => onVirtualInput({ up: false })}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
+              aria-label="Subir"
+              title="Subir (W ou Seta Cima)"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => onVirtualInput({ down: true })}
+              onPointerUp={() => onVirtualInput({ down: false })}
+              onPointerLeave={() => onVirtualInput({ down: false })}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
+              aria-label="Descer"
+              title="Descer (S ou Seta Baixo)"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => onVirtualInput({ right: true })}
+              onPointerUp={() => onVirtualInput({ right: false })}
+              onPointerLeave={() => onVirtualInput({ right: false })}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
+              aria-label="Mover para direita"
+              title="Direita (D ou Seta Direita)"
+            >
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onDropGift}
+              className={`ml-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                hud.canDropGift
+                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  : 'bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200'
+              }`}
+              title="Lançar presente (Espaço)"
+            >
+              <Gift className="w-3.5 h-3.5" />
+              Entregar
+            </button>
+          </div>
+
+          {/* Primary Navigation Actions */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenMap}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <MapIcon className="w-3.5 h-3.5 text-sky-400" />
+              Mapa MT
+            </button>
+            <button
+              type="button"
+              onClick={onOpenGarage}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <Paintbrush className="w-3.5 h-3.5 text-amber-400" />
+              Trenó
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAvatar}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <User className="w-3.5 h-3.5 text-rose-400" />
+              Avatar
+            </button>
+            <button
+              type="button"
+              onClick={onOpenDashboard}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+              Desempenho BNCC
+            </button>
+          </div>
+
+          {/* Camera, Audio, Pause */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onCycleCamera}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap"
+              title="Alternar câmera"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{CAMERA_LABEL[cameraMode]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-slate-300 transition-colors"
+              aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+              title={muted ? 'Ativar som' : 'Silenciar som'}
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-slate-300 transition-colors"
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              title={isFullscreen ? 'Sair da tela cheia (F)' : 'Tela cheia (F)'}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-amber-400" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePause}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-slate-300 transition-colors"
+              aria-label={hud.paused ? 'Retomar voo' : 'Pausar voo'}
+              title={hud.paused ? 'Retomar voo' : 'Pausar voo'}
+            >
+              {hud.paused ? <Play className="w-4 h-4 text-amber-400" /> : <Pause className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

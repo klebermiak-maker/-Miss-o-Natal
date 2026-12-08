@@ -1,0 +1,6 @@
+{
+  "name": "Natal no Mato Grosso 3D",
+  "description": "Jogo natalino educativo em 3D onde o Papai Noel e seu aprendiz voam de trenó de Itaúba a Cuiabá entregando presentes e vencendo desafios de Língua Portuguesa, Matemática, Ortografia e Gramática alinhados à BNCC (1º ao 5º ano).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
