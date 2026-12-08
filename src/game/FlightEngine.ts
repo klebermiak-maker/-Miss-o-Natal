@@ -95,7 +95,21 @@ const TURN_SNOW_COUNT = 220;
 const DUST_COUNT = 180;
 const SNOW_COUNT = 460;
 const WEATHER_CLOUD_COUNT = 26;
+const CONFETTI_COUNT = 260;
+const FIREWORK_PARTICLE_COUNT = 540;
+const FIREWORK_ROCKET_COUNT = 6;
+const CELEBRATION_MODAL_DELAY_SEC = 2.3;
 const QUESTION_INTERVAL_MS = 4 * 60 * 1000; // 4-minute interval between questions
+
+const CELEBRATION_PALETTE = [
+  new THREE.Color(0xfacc15), // Gold
+  new THREE.Color(0x10b981), // Pantanal Emerald
+  new THREE.Color(0xef4444), // Christmas Crimson
+  new THREE.Color(0x38bdf8), // Sky Blue
+  new THREE.Color(0xfde047), // Ipê Yellow
+  new THREE.Color(0xf472b6), // Orchid Magenta
+  new THREE.Color(0xfffbeb), // Starlight Warm White
+];
 
 interface WeatherCloudSpec {
   ox: number;
@@ -195,6 +209,36 @@ export class FlightEngine {
   private weatherClouds: THREE.InstancedMesh;
   private weatherCloudMat: THREE.MeshStandardMaterial;
   private weatherCloudSpecs: WeatherCloudSpec[] = [];
+
+  // Mission-complete 3D celebration effects (instanced tumbling confetti + 3D spherical fireworks)
+  private confettiMesh: THREE.InstancedMesh;
+  private confettiPos: Float32Array;
+  private confettiVel: Float32Array;
+  private confettiRot: Float32Array;
+  private confettiSpin: Float32Array;
+  private confettiPhase: Float32Array;
+  private confettiScale: Float32Array;
+  private fireworkPoints: THREE.Points;
+  private fireworkPos: Float32Array;
+  private fireworkVel: Float32Array;
+  private fireworkColors: Float32Array;
+  private fireworkBaseR: Float32Array;
+  private fireworkBaseG: Float32Array;
+  private fireworkBaseB: Float32Array;
+  private fireworkAges: Float32Array;
+  private fireworkLives: Float32Array;
+  private fireworkCursor = 0;
+  private rocketPos: Float32Array;
+  private rocketVel: Float32Array;
+  private rocketTargetY: Float32Array;
+  private rocketColorIdx: Uint8Array;
+  private rocketActive: Uint8Array;
+  private celebrationActive = false;
+  private celebrationElapsed = 0;
+  private celebrationModalNotified = false;
+  private fireworkLaunchCooldown = 0;
+  private fireworkAudioBurstCount = 0;
+
   private baseFogColor = new THREE.Color(0x1b2b4a);
   private currentWeather: WeatherCondition = 'clear';
   private weatherFallSpeed = 1.6;
@@ -480,6 +524,73 @@ export class FlightEngine {
     this.weatherClouds.instanceMatrix.needsUpdate = true;
     this.scene.add(this.weatherClouds);
 
+    // 3D Instanced Tumbling Confetti Ribbons (single draw call, catches studio/key lighting)
+    const confettiGeo = new THREE.PlaneGeometry(0.38, 0.18);
+    const confettiMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.26,
+      metalness: 0.36,
+      side: THREE.DoubleSide,
+    });
+    this.confettiMesh = new THREE.InstancedMesh(confettiGeo, confettiMat, CONFETTI_COUNT);
+    this.confettiMesh.frustumCulled = false;
+    this.confettiMesh.visible = false;
+    this.confettiPos = new Float32Array(CONFETTI_COUNT * 3);
+    this.confettiVel = new Float32Array(CONFETTI_COUNT * 3);
+    this.confettiRot = new Float32Array(CONFETTI_COUNT * 3);
+    this.confettiSpin = new Float32Array(CONFETTI_COUNT * 3);
+    this.confettiPhase = new Float32Array(CONFETTI_COUNT);
+    this.confettiScale = new Float32Array(CONFETTI_COUNT);
+    for (let i = 0; i < CONFETTI_COUNT; i++) {
+      this.confettiMesh.setColorAt(i, CELEBRATION_PALETTE[i % CELEBRATION_PALETTE.length]);
+      this.confettiScale[i] = 0.78 + Math.random() * 0.58;
+      this.confettiPhase[i] = Math.random() * Math.PI * 2;
+      _dummy.position.set(0, -200, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.confettiMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    if (this.confettiMesh.instanceColor) this.confettiMesh.instanceColor.needsUpdate = true;
+    this.confettiMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.confettiMesh);
+
+    // 3D Multi-Burst Fireworks Particle System (ascending rockets + spherical star shells)
+    this.fireworkPos = new Float32Array(FIREWORK_PARTICLE_COUNT * 3);
+    this.fireworkVel = new Float32Array(FIREWORK_PARTICLE_COUNT * 3);
+    this.fireworkColors = new Float32Array(FIREWORK_PARTICLE_COUNT * 3);
+    this.fireworkBaseR = new Float32Array(FIREWORK_PARTICLE_COUNT);
+    this.fireworkBaseG = new Float32Array(FIREWORK_PARTICLE_COUNT);
+    this.fireworkBaseB = new Float32Array(FIREWORK_PARTICLE_COUNT);
+    this.fireworkAges = new Float32Array(FIREWORK_PARTICLE_COUNT);
+    this.fireworkLives = new Float32Array(FIREWORK_PARTICLE_COUNT);
+    for (let i = 0; i < FIREWORK_PARTICLE_COUNT; i++) {
+      this.fireworkPos[i * 3 + 1] = -200;
+      this.fireworkAges[i] = 1;
+      this.fireworkLives[i] = 1;
+    }
+    const fireworkGeo = new THREE.BufferGeometry();
+    fireworkGeo.setAttribute('position', new THREE.BufferAttribute(this.fireworkPos, 3));
+    fireworkGeo.setAttribute('color', new THREE.BufferAttribute(this.fireworkColors, 3));
+    const fireworkMat = new THREE.PointsMaterial({
+      size: 1.7,
+      map: this.sparkleTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.fireworkPoints = new THREE.Points(fireworkGeo, fireworkMat);
+    this.fireworkPoints.frustumCulled = false;
+    this.fireworkPoints.visible = false;
+    this.scene.add(this.fireworkPoints);
+
+    this.rocketPos = new Float32Array(FIREWORK_ROCKET_COUNT * 3);
+    this.rocketVel = new Float32Array(FIREWORK_ROCKET_COUNT * 3);
+    this.rocketTargetY = new Float32Array(FIREWORK_ROCKET_COUNT);
+    this.rocketColorIdx = new Uint8Array(FIREWORK_ROCKET_COUNT);
+    this.rocketActive = new Uint8Array(FIREWORK_ROCKET_COUNT);
+
     this.rebuildSleigh();
     this.loadMission(initialMission, 'showcase');
 
@@ -514,6 +625,7 @@ export class FlightEngine {
     this.mode = mode;
     if (mode === 'showcase') {
       this.paused = false;
+      this.stopCelebration();
       festiveAudio.stopFlightAmbience();
     } else {
       festiveAudio.unlock();
@@ -610,6 +722,7 @@ export class FlightEngine {
     this.boostBlend = 0;
     this.lateralVelocity = 0;
     this.camera.up.set(0, 1, 0);
+    this.stopCelebration();
     this.resetFlightParticles();
 
     // Adapt regional Cerrado / Amazonia dust tint smoothly from city ground palette
@@ -1426,6 +1539,333 @@ export class FlightEngine {
     this.dustPoints.geometry.attributes.color.needsUpdate = true;
   }
 
+  private startCelebration() {
+    this.celebrationActive = true;
+    this.celebrationElapsed = 0;
+    this.celebrationModalNotified = false;
+    this.fireworkLaunchCooldown = 0.25;
+    this.fireworkAudioBurstCount = 0;
+    this.confettiMesh.visible = true;
+    this.fireworkPoints.visible = true;
+
+    // Reset firework buffers cleanly before launching opening salvo
+    for (let i = 0; i < FIREWORK_PARTICLE_COUNT; i++) {
+      this.fireworkPos[i * 3 + 1] = -200;
+      this.fireworkAges[i] = 1;
+      this.fireworkLives[i] = 1;
+      this.fireworkColors[i * 3] = 0;
+      this.fireworkColors[i * 3 + 1] = 0;
+      this.fireworkColors[i * 3 + 2] = 0;
+    }
+    for (let r = 0; r < FIREWORK_ROCKET_COUNT; r++) {
+      this.rocketActive[r] = 0;
+    }
+
+    // Explosive 3D confetti fountain bursting around the sleigh & landmark
+    for (let i = 0; i < CONFETTI_COUNT; i++) {
+      const i3 = i * 3;
+      const angle = Math.random() * Math.PI * 2;
+      const spread = 2.5 + Math.random() * 14.5;
+      this.confettiPos[i3] = this.sleighPos.x + Math.cos(angle) * (1.2 + Math.random() * 7.5);
+      this.confettiPos[i3 + 1] = this.sleighPos.y + 1.5 + Math.random() * 11.5;
+      this.confettiPos[i3 + 2] = this.sleighPos.z - 2.0 + Math.sin(angle) * (2.0 + Math.random() * 12.0);
+
+      this.confettiVel[i3] = Math.cos(angle) * spread * 0.42;
+      this.confettiVel[i3 + 1] = 3.2 + Math.random() * 7.8;
+      this.confettiVel[i3 + 2] = Math.sin(angle) * spread * 0.42;
+
+      this.confettiRot[i3] = Math.random() * Math.PI * 2;
+      this.confettiRot[i3 + 1] = Math.random() * Math.PI * 2;
+      this.confettiRot[i3 + 2] = Math.random() * Math.PI * 2;
+
+      this.confettiSpin[i3] = (Math.random() - 0.5) * 9.5;
+      this.confettiSpin[i3 + 1] = (Math.random() - 0.5) * 9.5;
+      this.confettiSpin[i3 + 2] = (Math.random() - 0.5) * 9.5;
+    }
+
+    // Immediate opening pair of 3D aerial fireworks above the Mato Grosso landmark
+    this.detonateFireworkBurst(
+      this.sleighPos.x - 11,
+      this.sleighPos.y + 12,
+      this.landmarkZ - 16,
+      0,
+    );
+    this.detonateFireworkBurst(
+      this.sleighPos.x + 12,
+      this.sleighPos.y + 14.5,
+      this.landmarkZ - 22,
+      1,
+    );
+    this.launchFireworkRocket();
+  }
+
+  private stopCelebration() {
+    this.celebrationActive = false;
+    this.celebrationElapsed = 0;
+    this.celebrationModalNotified = false;
+    this.confettiMesh.visible = false;
+    this.fireworkPoints.visible = false;
+    for (let r = 0; r < FIREWORK_ROCKET_COUNT; r++) {
+      this.rocketActive[r] = 0;
+    }
+  }
+
+  private emitFireworkSpark(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    r: number,
+    g: number,
+    b: number,
+  ) {
+    const idx = this.fireworkCursor;
+    this.fireworkCursor = (this.fireworkCursor + 1) % FIREWORK_PARTICLE_COUNT;
+    const i3 = idx * 3;
+    this.fireworkPos[i3] = x;
+    this.fireworkPos[i3 + 1] = y;
+    this.fireworkPos[i3 + 2] = z;
+    this.fireworkVel[i3] = vx;
+    this.fireworkVel[i3 + 1] = vy;
+    this.fireworkVel[i3 + 2] = vz;
+    this.fireworkBaseR[idx] = r;
+    this.fireworkBaseG[idx] = g;
+    this.fireworkBaseB[idx] = b;
+    this.fireworkColors[i3] = r;
+    this.fireworkColors[i3 + 1] = g;
+    this.fireworkColors[i3 + 2] = b;
+    this.fireworkAges[idx] = 0;
+    this.fireworkLives[idx] = life;
+  }
+
+  private launchFireworkRocket() {
+    for (let r = 0; r < FIREWORK_ROCKET_COUNT; r++) {
+      if (this.rocketActive[r] === 0) {
+        this.rocketActive[r] = 1;
+        const r3 = r * 3;
+        const side = (Math.random() - 0.5) * 34;
+        this.rocketPos[r3] = this.sleighPos.x + side;
+        this.rocketPos[r3 + 1] = 2.0;
+        this.rocketPos[r3 + 2] = this.landmarkZ - 10 - Math.random() * 24;
+        this.rocketVel[r3] = (Math.random() - 0.5) * 3.5;
+        this.rocketVel[r3 + 1] = 24 + Math.random() * 7.5;
+        this.rocketVel[r3 + 2] = (Math.random() - 0.5) * 3.0;
+        this.rocketTargetY[r] = this.sleighPos.y + 8.5 + Math.random() * 11.5;
+        this.rocketColorIdx[r] = Math.floor(Math.random() * CELEBRATION_PALETTE.length);
+        return;
+      }
+    }
+  }
+
+  private detonateFireworkBurst(x: number, y: number, z: number, colorIdx: number) {
+    const primary = CELEBRATION_PALETTE[colorIdx % CELEBRATION_PALETTE.length];
+    const secondary = CELEBRATION_PALETTE[(colorIdx + 2) % CELEBRATION_PALETTE.length];
+    const shellCount = 64;
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+    // Outer 3D Fibonacci spherical chrysanthemum shell
+    for (let i = 0; i < shellCount; i++) {
+      const ny = 1 - (i / (shellCount - 1)) * 2;
+      const radiusAtY = Math.sqrt(Math.max(0, 1 - ny * ny));
+      const theta = goldenAngle * i + (Math.random() - 0.5) * 0.25;
+      const speed = 10.5 + Math.random() * 5.2;
+      const vx = Math.cos(theta) * radiusAtY * speed;
+      const vy = ny * speed + 1.8;
+      const vz = Math.sin(theta) * radiusAtY * speed;
+      const c = i % 5 === 0 ? secondary : primary;
+      this.emitFireworkSpark(
+        x,
+        y,
+        z,
+        vx,
+        vy,
+        vz,
+        1.15 + Math.random() * 0.65,
+        c.r,
+        c.g,
+        c.b,
+      );
+    }
+
+    // Inner bright golden star-core ring
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const speed = 5.2 + Math.random() * 2.2;
+      this.emitFireworkSpark(
+        x,
+        y,
+        z,
+        Math.cos(a) * speed,
+        (Math.random() - 0.5) * 3.5 + 1.0,
+        Math.sin(a) * speed,
+        0.75 + Math.random() * 0.35,
+        1.0,
+        0.95,
+        0.72,
+      );
+    }
+
+    // Play festive aerial pop/crackle for opening volleys (avoid fatiguing endless loops while reading postcard)
+    if (this.fireworkAudioBurstCount < 6) {
+      this.fireworkAudioBurstCount += 1;
+      festiveAudio.playFireworkBurst(this.celebrationModalNotified ? 0.55 : 0.95);
+    }
+  }
+
+  private updateCelebration(dt: number) {
+    if (!this.celebrationActive || !this.sleighRig) return;
+
+    this.celebrationElapsed += dt;
+
+    // Smoothly level the sleigh & bob triumphantly in front of the historic landmark
+    this.rollAngle = THREE.MathUtils.damp(this.rollAngle, Math.sin(this.celebrationElapsed * 1.4) * 0.08, 4.5, dt);
+    this.yawAngle = THREE.MathUtils.damp(this.yawAngle, 0, 4.5, dt);
+    this.pitchAngle = THREE.MathUtils.damp(this.pitchAngle, 0.05, 4.5, dt);
+    this.boostBlend = THREE.MathUtils.damp(this.boostBlend, 0, 4.0, dt);
+    this.turnIntensity = THREE.MathUtils.damp(this.turnIntensity, 0, 4.0, dt);
+
+    const triumphBob = Math.sin(this.celebrationElapsed * 2.6) * 0.35;
+    this.sleighRig.group.position.set(
+      this.sleighPos.x,
+      this.sleighPos.y + triumphBob,
+      this.sleighPos.z,
+    );
+    this.sleighRig.group.rotation.order = 'YXZ';
+    this.sleighRig.group.rotation.set(this.pitchAngle, this.yawAngle, this.rollAngle);
+    this.sleighRig.reindeerGroups.forEach((deer, idx) => {
+      deer.rotation.set(Math.sin(this.celebrationElapsed * 4.5 + idx * Math.PI) * 0.08, 0, this.rollAngle * 0.4);
+    });
+
+    // Periodically launch new 3D firework rockets across the Mato Grosso sky
+    this.fireworkLaunchCooldown -= dt;
+    if (this.fireworkLaunchCooldown <= 0) {
+      this.launchFireworkRocket();
+      this.fireworkLaunchCooldown = 0.62 + Math.random() * 0.45;
+    }
+
+    // Advance ascending rockets & detonate at peak altitude
+    for (let r = 0; r < FIREWORK_ROCKET_COUNT; r++) {
+      if (this.rocketActive[r] === 0) continue;
+      const r3 = r * 3;
+      this.rocketVel[r3 + 1] -= 9.5 * dt;
+      this.rocketPos[r3] += this.rocketVel[r3] * dt;
+      this.rocketPos[r3 + 1] += this.rocketVel[r3 + 1] * dt;
+      this.rocketPos[r3 + 2] += this.rocketVel[r3 + 2] * dt;
+
+      // Glowing gold comet tail sparks behind ascending rocket
+      this.emitFireworkSpark(
+        this.rocketPos[r3] + (Math.random() - 0.5) * 0.3,
+        this.rocketPos[r3 + 1],
+        this.rocketPos[r3 + 2] + (Math.random() - 0.5) * 0.3,
+        (Math.random() - 0.5) * 1.4,
+        -3.5 - Math.random() * 2.5,
+        (Math.random() - 0.5) * 1.4,
+        0.28 + Math.random() * 0.14,
+        1.0,
+        0.86,
+        0.48,
+      );
+
+      if (this.rocketPos[r3 + 1] >= this.rocketTargetY[r] || this.rocketVel[r3 + 1] <= 1.5) {
+        this.rocketActive[r] = 0;
+        this.detonateFireworkBurst(
+          this.rocketPos[r3],
+          this.rocketPos[r3 + 1],
+          this.rocketPos[r3 + 2],
+          this.rocketColorIdx[r],
+        );
+      }
+    }
+
+    // Step 3D firework burst sparks with drag, gravity droop, and twinkling shimmer
+    const fwDrag = Math.exp(-1.75 * dt);
+    for (let i = 0; i < FIREWORK_PARTICLE_COUNT; i++) {
+      const life = this.fireworkLives[i];
+      if (this.fireworkAges[i] >= life) continue;
+
+      const nextAge = this.fireworkAges[i] + dt;
+      this.fireworkAges[i] = nextAge;
+      const i3 = i * 3;
+
+      if (nextAge >= life) {
+        this.fireworkPos[i3 + 1] = -200;
+        this.fireworkColors[i3] = 0;
+        this.fireworkColors[i3 + 1] = 0;
+        this.fireworkColors[i3 + 2] = 0;
+        continue;
+      }
+
+      this.fireworkVel[i3] *= fwDrag;
+      this.fireworkVel[i3 + 1] = this.fireworkVel[i3 + 1] * fwDrag - 5.4 * dt;
+      this.fireworkVel[i3 + 2] *= fwDrag;
+
+      this.fireworkPos[i3] += this.fireworkVel[i3] * dt;
+      this.fireworkPos[i3 + 1] += this.fireworkVel[i3 + 1] * dt;
+      this.fireworkPos[i3 + 2] += this.fireworkVel[i3 + 2] * dt;
+
+      const t = nextAge / life;
+      const twinkle = 0.72 + 0.28 * Math.sin(this.elapsed * 24 + i * 2.3);
+      const fade = (1 - t) * (1 - t * 0.45) * twinkle;
+      this.fireworkColors[i3] = this.fireworkBaseR[i] * fade;
+      this.fireworkColors[i3 + 1] = this.fireworkBaseG[i] * fade;
+      this.fireworkColors[i3 + 2] = this.fireworkBaseB[i] * fade;
+    }
+    this.fireworkPoints.geometry.attributes.position.needsUpdate = true;
+    this.fireworkPoints.geometry.attributes.color.needsUpdate = true;
+
+    // Step 3D instanced tumbling confetti ribbons with aerodynamic flutter & spin
+    const confDrag = Math.exp(-1.25 * dt);
+    for (let i = 0; i < CONFETTI_COUNT; i++) {
+      const i3 = i * 3;
+      const phase = this.confettiPhase[i];
+      const flutterX = Math.sin(this.elapsed * 3.6 + phase) * 2.2;
+      const flutterZ = Math.cos(this.elapsed * 3.1 + phase * 1.3) * 1.9;
+
+      this.confettiVel[i3] *= confDrag;
+      this.confettiVel[i3 + 1] = Math.max(-3.8, this.confettiVel[i3 + 1] - 4.8 * dt);
+      this.confettiVel[i3 + 2] *= confDrag;
+
+      this.confettiPos[i3] += (this.confettiVel[i3] + flutterX) * dt;
+      this.confettiPos[i3 + 1] += this.confettiVel[i3 + 1] * dt;
+      this.confettiPos[i3 + 2] += (this.confettiVel[i3 + 2] + flutterZ) * dt;
+
+      // Recycle fallen confetti continuously above the celebratory sleigh & landmark
+      if (this.confettiPos[i3 + 1] < 1.2) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 1.5 + Math.random() * 14.5;
+        this.confettiPos[i3] = this.sleighPos.x + Math.cos(a) * r;
+        this.confettiPos[i3 + 1] = this.sleighPos.y + 11.5 + Math.random() * 8.5;
+        this.confettiPos[i3 + 2] = this.sleighPos.z - 4.0 + Math.sin(a) * r;
+        this.confettiVel[i3] = (Math.random() - 0.5) * 2.2;
+        this.confettiVel[i3 + 1] = -0.8 - Math.random() * 1.5;
+        this.confettiVel[i3 + 2] = (Math.random() - 0.5) * 2.2;
+      }
+
+      this.confettiRot[i3] += this.confettiSpin[i3] * dt;
+      this.confettiRot[i3 + 1] += this.confettiSpin[i3 + 1] * dt;
+      this.confettiRot[i3 + 2] += this.confettiSpin[i3 + 2] * dt;
+
+      _dummy.position.set(this.confettiPos[i3], this.confettiPos[i3 + 1], this.confettiPos[i3 + 2]);
+      _dummy.rotation.set(this.confettiRot[i3], this.confettiRot[i3 + 1], this.confettiRot[i3 + 2]);
+      _dummy.scale.setScalar(this.confettiScale[i]);
+      _dummy.updateMatrix();
+      this.confettiMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.confettiMesh.instanceMatrix.needsUpdate = true;
+
+    // Trigger Mission Summary / City Postcard modal after unobstructed 3D fireworks showcase
+    if (!this.celebrationModalNotified && this.celebrationElapsed >= CELEBRATION_MODAL_DELAY_SEC) {
+      this.celebrationModalNotified = true;
+      this.callbacks.onMissionReachedEnd({
+        presentsDelivered: this.presentsDelivered,
+        portalsUnlocked: this.portalsUnlocked,
+      });
+    }
+  }
+
   private updateScene(dt: number) {
     if (!this.sleighRig) return;
 
@@ -1891,75 +2331,96 @@ export class FlightEngine {
         }
       }
 
-      // Check End of Route (crossing historic Mato Grosso Landmark)
+      // Check End of Route (crossing historic Mato Grosso Landmark) -> launch 3D fireworks & confetti finale!
       if (!this.missionFinishedTriggered && this.sleighPos.z <= this.landmarkZ + 14) {
         this.missionFinishedTriggered = true;
         this.paused = true;
         festiveAudio.stopFlightAmbience();
         festiveAudio.playMissionComplete();
-        this.callbacks.onMissionReachedEnd({
-          presentsDelivered: this.presentsDelivered,
-          portalsUnlocked: this.portalsUnlocked,
-        });
+        this.startCelebration();
+        this.emitHud();
       }
     } else {
       festiveAudio.stopFlightAmbience();
     }
 
-    // Damped third-person / cinematic / cockpit camera tracking with dynamic horizon banking
-    const desiredCamBank =
-      this.cameraMode === 'cockpit'
-        ? this.rollAngle * 0.42
-        : this.cameraMode === 'chase'
-          ? this.rollAngle * 0.22
-          : this.rollAngle * 0.08;
-    this.cameraBankAngle = THREE.MathUtils.damp(this.cameraBankAngle, desiredCamBank, 5.5, dt);
-    _camUp.set(-Math.sin(this.cameraBankAngle), Math.cos(this.cameraBankAngle), 0);
-    this.camera.up.copy(_camUp);
-
-    const turboShakeX = Math.sin(this.elapsed * 52) * 0.045 * this.boostBlend;
-    const turboShakeY = Math.cos(this.elapsed * 44) * 0.035 * this.boostBlend;
-    const bankLagX = -this.rollAngle * 1.55;
-
-    if (this.cameraMode === 'chase') {
-      _camTargetPos.set(
-        this.sleighPos.x * 0.72 + bankLagX + turboShakeX,
-        this.sleighPos.y + 4.8 - this.boostBlend * 0.25 + turboShakeY,
-        this.sleighPos.z + 11.8 + this.boostBlend * 1.45,
-      );
-      _camLookAt.set(
-        this.sleighPos.x * 0.85 - this.yawAngle * 3.5,
-        this.sleighPos.y + 0.6 + this.pitchAngle * 2.2,
-        this.sleighPos.z - 14,
-      );
-    } else if (this.cameraMode === 'cinematic') {
-      _camTargetPos.set(
-        this.sleighPos.x * 0.55 + 7.5 + bankLagX * 0.6,
-        this.sleighPos.y + 6.4 + turboShakeY,
-        this.sleighPos.z + 14.5 + this.boostBlend * 1.8,
-      );
-      _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.4, this.sleighPos.z - 12);
-    } else {
-      // Cockpit view right behind Santa & Avatar looking over reindeer
-      _camTargetPos.set(
-        this.sleighPos.x + turboShakeX * 0.6,
-        this.sleighPos.y + 2.45 + turboShakeY * 0.6,
-        this.sleighPos.z + 1.9 + this.boostBlend * 0.35,
-      );
-      _camLookAt.set(
-        this.sleighPos.x - this.yawAngle * 6.5,
-        this.sleighPos.y + 0.9 + this.pitchAngle * 3.5,
-        this.sleighPos.z - 22,
-      );
+    // Keep 3D mission-complete fireworks & confetti celebrating live even while summary postcard is shown
+    if (this.celebrationActive) {
+      this.updateCelebration(dt);
     }
 
-    const camFactor = 1 - Math.exp(-6.5 * dt);
+    // Damped third-person / cinematic / cockpit camera tracking with dynamic horizon banking
+    if (this.celebrationActive) {
+      // Wide festive celebration camera framing the sleigh, Mato Grosso landmark, confetti & sky fireworks
+      this.cameraBankAngle = THREE.MathUtils.damp(this.cameraBankAngle, 0, 4.5, dt);
+      this.camera.up.set(0, 1, 0);
+      const orbitPan = Math.sin(this.celebrationElapsed * 0.42) * 8.5;
+      _camTargetPos.set(
+        this.sleighPos.x + orbitPan,
+        this.sleighPos.y + 3.6,
+        this.sleighPos.z + 15.8,
+      );
+      _camLookAt.set(
+        this.sleighPos.x,
+        this.sleighPos.y + 5.8,
+        this.landmarkZ - 14,
+      );
+    } else {
+      const desiredCamBank =
+        this.cameraMode === 'cockpit'
+          ? this.rollAngle * 0.42
+          : this.cameraMode === 'chase'
+            ? this.rollAngle * 0.22
+            : this.rollAngle * 0.08;
+      this.cameraBankAngle = THREE.MathUtils.damp(this.cameraBankAngle, desiredCamBank, 5.5, dt);
+      _camUp.set(-Math.sin(this.cameraBankAngle), Math.cos(this.cameraBankAngle), 0);
+      this.camera.up.copy(_camUp);
+
+      const turboShakeX = Math.sin(this.elapsed * 52) * 0.045 * this.boostBlend;
+      const turboShakeY = Math.cos(this.elapsed * 44) * 0.035 * this.boostBlend;
+      const bankLagX = -this.rollAngle * 1.55;
+
+      if (this.cameraMode === 'chase') {
+        _camTargetPos.set(
+          this.sleighPos.x * 0.72 + bankLagX + turboShakeX,
+          this.sleighPos.y + 4.8 - this.boostBlend * 0.25 + turboShakeY,
+          this.sleighPos.z + 11.8 + this.boostBlend * 1.45,
+        );
+        _camLookAt.set(
+          this.sleighPos.x * 0.85 - this.yawAngle * 3.5,
+          this.sleighPos.y + 0.6 + this.pitchAngle * 2.2,
+          this.sleighPos.z - 14,
+        );
+      } else if (this.cameraMode === 'cinematic') {
+        _camTargetPos.set(
+          this.sleighPos.x * 0.55 + 7.5 + bankLagX * 0.6,
+          this.sleighPos.y + 6.4 + turboShakeY,
+          this.sleighPos.z + 14.5 + this.boostBlend * 1.8,
+        );
+        _camLookAt.set(this.sleighPos.x, this.sleighPos.y + 0.4, this.sleighPos.z - 12);
+      } else {
+        // Cockpit view right behind Santa & Avatar looking over reindeer
+        _camTargetPos.set(
+          this.sleighPos.x + turboShakeX * 0.6,
+          this.sleighPos.y + 2.45 + turboShakeY * 0.6,
+          this.sleighPos.z + 1.9 + this.boostBlend * 0.35,
+        );
+        _camLookAt.set(
+          this.sleighPos.x - this.yawAngle * 6.5,
+          this.sleighPos.y + 0.9 + this.pitchAngle * 3.5,
+          this.sleighPos.z - 22,
+        );
+      }
+    }
+
+    const camFactor = 1 - Math.exp(-(this.celebrationActive ? 3.2 : 6.5) * dt);
     this.camera.position.lerp(_camTargetPos, camFactor);
     this.camera.lookAt(_camLookAt);
 
     // Dynamic speed & sharp-turn reactive FOV widening
-    const targetFov =
-      58 + this.boostBlend * 10.5 + this.turnIntensity * 2.8 + (this.currentSpeed > 32 ? 2.5 : 0);
+    const targetFov = this.celebrationActive
+      ? 64
+      : 58 + this.boostBlend * 10.5 + this.turnIntensity * 2.8 + (this.currentSpeed > 32 ? 2.5 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4.5, dt);
       this.camera.updateProjectionMatrix();
@@ -2276,6 +2737,10 @@ export class FlightEngine {
     (this.smokePoints.material as THREE.Material).dispose();
     this.weatherClouds.geometry.dispose();
     this.weatherCloudMat.dispose();
+    this.confettiMesh.geometry.dispose();
+    (this.confettiMesh.material as THREE.Material).dispose();
+    this.fireworkPoints.geometry.dispose();
+    (this.fireworkPoints.material as THREE.Material).dispose();
 
     this.skyDome.geometry.dispose();
     (this.skyDome.material as THREE.Material).dispose();

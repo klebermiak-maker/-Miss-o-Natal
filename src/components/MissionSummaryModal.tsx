@@ -31,12 +31,12 @@ export function MissionSummaryModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-[#060b16]/88 overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-[#060b16]/46 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="city-postcard-title"
     >
-      <div className="w-full max-w-3xl rounded-2xl bg-[#0e172a] border border-amber-400/50 shadow-2xl overflow-hidden my-auto">
+      <div className="w-full max-w-3xl rounded-2xl bg-[#0e172a]/94 border border-amber-400/55 shadow-2xl overflow-hidden my-auto">
         {/* Postcard Arrival Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

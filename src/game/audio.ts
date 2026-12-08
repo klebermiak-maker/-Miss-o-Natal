@@ -905,6 +905,28 @@ class FestiveAudioEngine {
     });
   }
 
+  /**
+   * Festive 3D firework burst: soft warm aerial thump + sparkling high crackle cascade.
+   */
+  public playFireworkBurst(intensity = 1) {
+    const scale = Math.max(0.25, Math.min(1, intensity));
+    // Warm aerial shell boom
+    this.playTone(135 + Math.random() * 25, 0.24, 'sine', 0.095 * scale, 0, 48);
+    this.playNoiseBurst('bandpass', 520 + Math.random() * 180, 1.2, 0.18, 0.08 * scale, 0);
+    // Crisp high-sky glittering crackle pops
+    for (let i = 0; i < 4; i++) {
+      const delay = 0.05 + i * 0.045 + Math.random() * 0.03;
+      this.playNoiseBurst(
+        'highpass',
+        3100 + Math.random() * 1800,
+        2.6,
+        0.045,
+        0.032 * scale,
+        delay,
+      );
+    }
+  }
+
   public playPurchase() {
     this.playTone(783.99, 0.14, 'sine', 0.12, 0);
     this.playTone(1046.5, 0.24, 'triangle', 0.13, 0.09);
