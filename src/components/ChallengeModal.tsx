@@ -1,12 +1,25 @@
 import { useState } from 'react';
-import { BookOpenCheck, CheckCircle2, HelpCircle, KeyRound, XCircle } from 'lucide-react';
+import {
+  BookOpen,
+  BookOpenCheck,
+  HelpCircle,
+  KeyRound,
+  Lightbulb,
+  Zap,
+} from 'lucide-react';
+import { getBnccCompetencyGuide } from '../data/bnccHelpGuides';
+import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import type { ActiveChallengePayload } from '../types/game';
 import { festiveAudio } from '../game/audio';
+import { QuestionInteraction } from './QuestionInteraction';
 
 interface ChallengeModalProps {
   challenge: ActiveChallengePayload;
+  currentEnergy: number;
   onResolve: (result: { correctOnFirstTry: boolean; attemptsUsed: number }) => void;
 }
+
+const ENERGY_PENALTY_PER_ERROR = 14;
 
 const SUBJECT_LABEL: Record<string, string> = {
   portugues: 'Língua Portuguesa',
@@ -14,31 +27,35 @@ const SUBJECT_LABEL: Record<string, string> = {
   ortografia_gramatica: 'Ortografia e Gramática',
 };
 
-export function ChallengeModal({ challenge, onResolve }: ChallengeModalProps) {
+export function ChallengeModal({ challenge, currentEnergy, onResolve }: ChallengeModalProps) {
   const { question, kind, title, subtitle } = challenge;
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [wrongIndices, setWrongIndices] = useState<number[]>([]);
-  const [showHint, setShowHint] = useState(false);
+  const [wrongCount, setWrongCount] = useState(0);
+  const [showHelp, setShowHelp] = useState(false);
   const [solved, setSolved] = useState(false);
 
-  const handleSelectOption = (idx: number) => {
-    if (solved || wrongIndices.includes(idx)) return;
-    setSelectedIndex(idx);
+  const bnccGuide = getBnccCompetencyGuide(
+    question.bnccCode,
+    question.subject,
+    question.bnccSkill,
+  );
+  const formatLabel = FORMAT_LABEL[question.format ?? 'multiple_choice'];
 
-    if (idx === question.correctIndex) {
+  const handleAttempt = (isCorrect: boolean) => {
+    if (solved) return;
+    if (isCorrect) {
       setSolved(true);
       festiveAudio.playCorrectAnswer();
     } else {
-      setWrongIndices((prev) => [...prev, idx]);
-      setShowHint(true);
+      setWrongCount((prev) => prev + 1);
+      setShowHelp(true);
       festiveAudio.playWrongAnswer();
     }
   };
 
   const handleContinue = () => {
     onResolve({
-      correctOnFirstTry: wrongIndices.length === 0,
-      attemptsUsed: wrongIndices.length + 1,
+      correctOnFirstTry: wrongCount === 0,
+      attemptsUsed: wrongCount + 1,
     });
   };
 
@@ -48,7 +65,7 @@ export function ChallengeModal({ challenge, onResolve }: ChallengeModalProps) {
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-800 flex items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs text-amber-400 font-medium">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-amber-400 font-medium">
               {kind === 'portal' ? (
                 <KeyRound className="w-4 h-4 shrink-0" />
               ) : (
@@ -56,7 +73,8 @@ export function ChallengeModal({ challenge, onResolve }: ChallengeModalProps) {
               )}
               <span>
                 {SUBJECT_LABEL[question.subject]} · {question.grade}º Ano ·{' '}
-                <span className="font-mono">{question.bnccCode}</span>
+                <span className="font-mono">{question.bnccCode}</span> ·{' '}
+                <span className="text-sky-300">{formatLabel}</span>
               </span>
             </div>
             <h2 className="text-xl font-bold text-slate-50 mt-1">{title}</h2>
@@ -65,11 +83,18 @@ export function ChallengeModal({ challenge, onResolve }: ChallengeModalProps) {
           {!solved && (
             <button
               type="button"
-              onClick={() => setShowHint((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-500 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setShowHelp((v) => !v)}
+              aria-expanded={showHelp}
+              aria-label="Ajuda da competência BNCC"
+              title="Ver explicação do conceito BNCC e dica"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showHelp
+                  ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
+                  : 'bg-[#131e36] border-slate-700 text-slate-200 hover:text-white hover:border-amber-400/70'
+              }`}
             >
-              <HelpCircle className="w-3.5 h-3.5 text-amber-400" />
-              Dica
+              <HelpCircle className={`w-4 h-4 ${showHelp ? 'text-sky-300' : 'text-amber-400'}`} />
+              <span>Ajuda</span>
             </button>
           )}
         </div>
@@ -80,68 +105,81 @@ export function ChallengeModal({ challenge, onResolve }: ChallengeModalProps) {
             {question.prompt}
           </p>
 
-          {showHint && !solved && (
-            <div className="rounded-xl bg-[#16233d] border border-amber-500/40 px-4 py-3 text-sm text-amber-200">
-              <strong className="font-semibold text-amber-300">Dica pedagógica:</strong> {question.hint}
+          {showHelp && !solved && (
+            <div className="rounded-xl bg-[#14223d] border border-sky-400/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex items-center gap-1.5 font-bold text-sky-300">
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>{bnccGuide.conceptTitle}</span>
+                </div>
+                <span className="font-mono text-[11px] text-amber-300">
+                  Competência {question.bnccCode}
+                </span>
+              </div>
+
+              <p className="text-sm text-slate-100 leading-relaxed">
+                {bnccGuide.conceptExplanation}
+              </p>
+
+              <div className="rounded-lg bg-[#0d172b] border border-slate-700/80 px-3 py-2 text-xs font-mono text-sky-200">
+                {bnccGuide.quickExample}
+              </div>
+
+              <div className="pt-2.5 border-t border-slate-700/80 flex items-start gap-2 text-xs text-amber-200 leading-relaxed">
+                <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-amber-300">Dica para esta questão:</span>{' '}
+                  {question.hint}
+                </div>
+              </div>
             </div>
           )}
 
-          {/* Options */}
-          <div className="grid grid-cols-1 gap-2.5">
-            {question.options.map((opt, idx) => {
-              const isCorrect = idx === question.correctIndex;
-              const isWrongPicked = wrongIndices.includes(idx);
-              const isSolvedCorrect = solved && isCorrect;
-
-              let btnStyle =
-                'bg-[#131e36] border-slate-700/90 text-slate-100 hover:border-amber-400/80 hover:bg-[#192847]';
-              if (isSolvedCorrect) {
-                btnStyle = 'bg-emerald-950/80 border-emerald-400 text-emerald-100';
-              } else if (isWrongPicked) {
-                btnStyle = 'bg-rose-950/60 border-rose-500/70 text-rose-200 opacity-75 cursor-not-allowed';
-              }
-
-              const letter = String.fromCharCode(65 + idx);
-
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={solved || isWrongPicked}
-                  onClick={() => handleSelectOption(idx)}
-                  className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border text-left transition-colors ${btnStyle}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="w-7 h-7 rounded-lg bg-slate-900/80 border border-slate-700 flex items-center justify-center font-mono text-xs font-semibold shrink-0">
-                      {letter}
-                    </span>
-                    <span className="text-sm md:text-base font-medium">{opt}</span>
-                  </div>
-                  {isSolvedCorrect && <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />}
-                  {isWrongPicked && <XCircle className="w-5 h-5 text-rose-400 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+          {/* Interactive Multi-Format Question Area */}
+          <QuestionInteraction
+            key={question.id}
+            question={question}
+            allowRetry={true}
+            locked={solved}
+            onAttempt={handleAttempt}
+          />
 
           {/* Feedback & Explanation */}
-          {wrongIndices.length > 0 && !solved && selectedIndex !== null && (
-            <p className="text-xs text-rose-300">
-              Quase lá! Leia a dica acima e escolha outra alternativa para liberar a entrega.
-            </p>
+          {wrongCount > 0 && !solved && (
+            <div className="rounded-xl bg-rose-950/45 border border-rose-500/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+              <span>
+                Quase lá! Ao errar, o trenó perde energia aos poucos. Leia a dica acima, ajuste sua
+                resposta e tente novamente.
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono font-semibold text-rose-300 tabular-nums whitespace-nowrap">
+                <Zap className="w-3.5 h-3.5 text-rose-400" />-
+                {Math.min(currentEnergy, wrongCount * ENERGY_PENALTY_PER_ERROR)}% energia
+              </span>
+            </div>
           )}
 
           {solved && (
             <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-bold text-emerald-300">
                   {kind === 'portal'
                     ? 'Portal Mágico Desbloqueado!'
                     : 'Presente entregue com sucesso!'}
                 </span>
-                <span className="text-xs font-mono font-semibold text-amber-300 tabular-nums">
-                  +{wrongIndices.length === 0 ? 45 : 25} estrelas
-                </span>
+                <div className="flex items-center gap-3 text-xs font-mono font-semibold tabular-nums">
+                  <span className="text-amber-300">
+                    +{wrongCount === 0 ? 45 : 25} estrelas
+                  </span>
+                  {wrongCount === 0 ? (
+                    <span className="text-sky-300">
+                      +{kind === 'portal' ? 20 : 38}% energia
+                    </span>
+                  ) : (
+                    <span className="text-rose-300">
+                      -{Math.min(currentEnergy, wrongCount * ENERGY_PENALTY_PER_ERROR)}% energia
+                    </span>
+                  )}
+                </div>
               </div>
               <p className="text-sm text-slate-200 leading-relaxed">{question.explanation}</p>
               <p className="text-xs text-slate-400 pt-1">

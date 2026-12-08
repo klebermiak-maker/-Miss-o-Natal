@@ -10,6 +10,7 @@ interface RouteMapModalProps {
   claimedDailyTipToday: boolean;
   onClaimDailyTipBonus: () => void;
   onSelectMission: (city: MissionCity) => void;
+  onOpenTreasureMap: () => void;
   onClose: () => void;
 }
 
@@ -20,6 +21,7 @@ export function RouteMapModal({
   claimedDailyTipToday,
   onClaimDailyTipBonus,
   onSelectMission,
+  onOpenTreasureMap,
   onClose,
 }: RouteMapModalProps) {
   return (
@@ -34,14 +36,24 @@ export function RouteMapModal({
               Mapa da Rota Natalina em Mato Grosso
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-            aria-label="Fechar mapa da rota"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenTreasureMap}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-amber-400/50 text-xs font-semibold text-amber-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Compass className="w-3.5 h-3.5 text-amber-400" />
+              Mapa de Tesouros
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+              aria-label="Fechar mapa da rota"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="p-6 max-h-[75vh] overflow-y-auto custom-scroll space-y-5">

@@ -1,6 +1,8 @@
 import type { BNCCQuestion, GradeLevel, SubjectArea } from '../types/game';
+import { BNCC_QUESTIONS_EXTRA } from './bnccQuestionsExtra';
+import { applyQuestionFormat } from './bnccQuestionFormats';
 
-export const BNCC_QUESTIONS: BNCCQuestion[] = [
+const BASE_BNCC_QUESTIONS: BNCCQuestion[] = [
   // =========================================================================
   // 1º ANO — LÍNGUA PORTUGUESA
   // =========================================================================
@@ -1247,6 +1249,11 @@ export const BNCC_QUESTIONS: BNCCQuestion[] = [
   },
 ];
 
+export const BNCC_QUESTIONS: BNCCQuestion[] = [
+  ...BASE_BNCC_QUESTIONS,
+  ...BNCC_QUESTIONS_EXTRA,
+].map(applyQuestionFormat);
+
 /** Fisher-Yates unbiased shuffle */
 export function shuffleArray<T>(items: readonly T[]): T[] {
   const copy = [...items];
@@ -1259,7 +1266,7 @@ export function shuffleArray<T>(items: readonly T[]): T[] {
   return copy;
 }
 
-/** Randomizes the 4 answer choices (A, B, C, D) while keeping correctIndex accurate */
+/** Randomizes answer choices across formats while preserving every answer key */
 export function shuffleQuestionOptions(question: BNCCQuestion): BNCCQuestion {
   const indexed = question.options.map((text, idx) => ({
     text,
@@ -1267,6 +1274,7 @@ export function shuffleQuestionOptions(question: BNCCQuestion): BNCCQuestion {
   }));
   const shuffled = shuffleArray(indexed);
   const newCorrectIndex = shuffled.findIndex((entry) => entry.isCorrect);
+
   return {
     ...question,
     options: [
@@ -1276,11 +1284,54 @@ export function shuffleQuestionOptions(question: BNCCQuestion): BNCCQuestion {
       shuffled[3].text,
     ],
     correctIndex: newCorrectIndex >= 0 ? newCorrectIndex : 0,
+    fillBlank: question.fillBlank
+      ? {
+          ...question.fillBlank,
+          bank: shuffleArray(question.fillBlank.bank),
+        }
+      : undefined,
+    imageChoice: question.imageChoice
+      ? {
+          ...question.imageChoice,
+          options: shuffleArray(question.imageChoice.options),
+        }
+      : undefined,
+    classification: question.classification
+      ? {
+          ...question.classification,
+          items: shuffleArray(question.classification.items),
+        }
+      : undefined,
   };
 }
 
-// Per-(grade, subject) shuffled deck queues so questions always arrive in fresh random order without premature repeats
+const SEEN_QUESTIONS_STORAGE_KEY = 'natal_mt_seen_questions_v1';
+
+function loadPersistentSeenIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(SEEN_QUESTIONS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function savePersistentSeenIds(ids: Set<string>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SEEN_QUESTIONS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+// Shared persistent non-repeating deck queues across all missions, Quick Quiz rounds, and reloads
+const persistentSeenIds = loadPersistentSeenIds();
 const shuffledDecks = new Map<string, BNCCQuestion[]>();
+const recentTailByKey = new Map<string, string[]>();
 
 export function pickQuestionForGrade(
   grade: GradeLevel,
@@ -1290,20 +1341,43 @@ export function pickQuestionForGrade(
   const key = `${grade}_${subject}`;
   let deck = shuffledDecks.get(key);
 
+  // Strip any IDs that may have been answered in another mode (e.g. Quick Quiz vs Flight)
+  if (deck && deck.length > 0) {
+    deck = deck.filter((q) => !persistentSeenIds.has(q.id) && !recentlyUsedIds.has(q.id));
+    shuffledDecks.set(key, deck);
+  }
+
   if (!deck || deck.length === 0) {
     const pool = BNCC_QUESTIONS.filter((q) => q.grade === grade && q.subject === subject);
-    const unseen = pool.filter((q) => !recentlyUsedIds.has(q.id));
+    const unseen = pool.filter((q) => !persistentSeenIds.has(q.id) && !recentlyUsedIds.has(q.id));
+
     if (unseen.length > 0) {
       deck = shuffleArray(unseen);
     } else {
-      // Clear used IDs for this grade/subject so a fresh full shuffle begins
-      pool.forEach((q) => recentlyUsedIds.delete(q.id));
-      deck = shuffleArray(pool);
+      // Every single question in this (grade, subject) pool has been played!
+      // Start a fresh full cycle while pushing the last 3 played IDs to the back so back-to-back repeats never occur.
+      pool.forEach((q) => {
+        recentlyUsedIds.delete(q.id);
+        persistentSeenIds.delete(q.id);
+      });
+      const tail = new Set(recentTailByKey.get(key) || []);
+      const freshFirst = shuffleArray(pool.filter((q) => !tail.has(q.id)));
+      const tailLast = shuffleArray(pool.filter((q) => tail.has(q.id)));
+      // Remember deck.pop() draws from the end of the array, so put freshFirst at the end!
+      deck = [...tailLast, ...freshFirst];
     }
     shuffledDecks.set(key, deck);
   }
 
   const selected = deck.pop() || BNCC_QUESTIONS[0];
+  recentlyUsedIds.add(selected.id);
+  persistentSeenIds.add(selected.id);
+  savePersistentSeenIds(persistentSeenIds);
+
+  const prevTail = recentTailByKey.get(key) || [];
+  recentTailByKey.set(key, [...prevTail, selected.id].slice(-3));
+
   return shuffleQuestionOptions(selected);
 }
+
 

@@ -177,3 +177,100 @@ export function createSparkleTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Generates a crisp 256x256 sRGB medallion emblem texture for floating
+ * Knowledge Collectibles (golden letters vs. magical sky-emerald numbers).
+ */
+export function createCollectibleGlyphTexture(
+  symbol: string,
+  kind: 'letter' | 'number',
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const cx = 128;
+  const cy = 128;
+
+  // Deep radial medallion face
+  const bg = ctx.createRadialGradient(cx, cy - 18, 12, cx, cy, 124);
+  if (kind === 'letter') {
+    bg.addColorStop(0, '#fff7cc');
+    bg.addColorStop(0.32, '#f59e0b');
+    bg.addColorStop(0.75, '#b45309');
+    bg.addColorStop(1, '#78350f');
+  } else {
+    bg.addColorStop(0, '#e0f2fe');
+    bg.addColorStop(0.32, '#0ea5e9');
+    bg.addColorStop(0.76, '#0369a1');
+    bg.addColorStop(1, '#0c4a6e');
+  }
+
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 124, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner ornamental filigree ring
+  ctx.strokeStyle = kind === 'letter' ? 'rgba(255, 251, 235, 0.85)' : 'rgba(224, 242, 254, 0.88)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 102, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle dashed outer accent ring
+  ctx.save();
+  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = kind === 'letter' ? 'rgba(254, 240, 138, 0.55)' : 'rgba(125, 211, 252, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 114, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Four small festive diamond sparkles at cardinal points
+  ctx.fillStyle = '#ffffff';
+  const cardinals = [
+    [cx, 22],
+    [cx, 234],
+    [22, cy],
+    [234, cy],
+  ];
+  for (const [px, py] of cardinals) {
+    ctx.beginPath();
+    ctx.moveTo(px, py - 6);
+    ctx.lineTo(px + 5, py);
+    ctx.lineTo(px, py + 6);
+    ctx.lineTo(px - 5, py);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Crisp, high-contrast centered letter or mathematical symbol
+  const len = symbol.length;
+  const fontSize = len <= 1 ? 132 : len === 2 ? 104 : len === 3 ? 78 : 66;
+  ctx.font = `900 ${fontSize}px "Inter", system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Soft dark outline & drop shadow for effortless 3D readability
+  ctx.shadowColor = 'rgba(10, 15, 30, 0.65)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = kind === 'letter' ? '#451a03' : '#082f49';
+  ctx.strokeText(symbol, cx, cy + 4);
+
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(symbol, cx, cy + 4);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}

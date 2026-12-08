@@ -13,8 +13,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { pickQuestionForGrade, shuffleArray } from '../data/bnccQuestions';
+import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import { festiveAudio } from '../game/audio';
 import type { BNCCQuestion, GradeLevel, SubjectArea } from '../types/game';
+import { QuestionInteraction } from './QuestionInteraction';
 
 export type QuickQuizTopic = 'matematica' | 'portugues' | 'misto';
 
@@ -35,7 +37,6 @@ const ROUND_SIZE = 5;
 const BASE_STAR_REWARD = 10;
 const STREAK_BONUS_STARS = 5;
 const PERFECT_ROUND_BONUS = 20;
-const LETTERS = ['A', 'B', 'C', 'D'] as const;
 
 const SUBJECT_LABEL: Record<SubjectArea, string> = {
   portugues: 'Língua Portuguesa',
@@ -89,7 +90,7 @@ export function QuickQuizPanel({
   const [phase, setPhase] = useState<'setup' | 'playing' | 'summary'>('setup');
   const [questions, setQuestions] = useState<BNCCQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [answerStatus, setAnswerStatus] = useState<'unanswered' | 'correct' | 'wrong'>('unanswered');
   const [showHint, setShowHint] = useState(false);
 
   // Round session counters
@@ -101,7 +102,7 @@ export function QuickQuizPanel({
   // Reset to setup if student switches grade while in Quick Quiz
   useEffect(() => {
     setPhase('setup');
-    setSelectedIdx(null);
+    setAnswerStatus('unanswered');
     setShowHint(false);
   }, [grade]);
 
@@ -110,7 +111,7 @@ export function QuickQuizPanel({
     setTopic(chosenTopic);
     setQuestions(nextQuestions);
     setCurrentIndex(0);
-    setSelectedIdx(null);
+    setAnswerStatus('unanswered');
     setShowHint(false);
     setCorrectCount(0);
     setSessionStreak(0);
@@ -120,13 +121,12 @@ export function QuickQuizPanel({
   };
 
   const currentQuestion = questions[currentIndex];
-  const answered = selectedIdx !== null;
+  const answered = answerStatus !== 'unanswered';
 
-  const handleSelectOption = (optionIdx: number) => {
+  const handleAttempt = (isCorrect: boolean) => {
     if (answered || !currentQuestion) return;
-    setSelectedIdx(optionIdx);
+    setAnswerStatus(isCorrect ? 'correct' : 'wrong');
 
-    const isCorrect = optionIdx === currentQuestion.correctIndex;
     if (isCorrect) {
       const nextStreak = sessionStreak + 1;
       const earned = BASE_STAR_REWARD + (nextStreak >= 3 ? STREAK_BONUS_STARS : 0);
@@ -147,7 +147,7 @@ export function QuickQuizPanel({
   const handleNextQuestion = () => {
     if (currentIndex + 1 < questions.length) {
       setCurrentIndex((prev) => prev + 1);
-      setSelectedIdx(null);
+      setAnswerStatus('unanswered');
       setShowHint(false);
       setLastEarnedStars(0);
     } else {
@@ -351,15 +351,16 @@ export function QuickQuizPanel({
 
   if (!currentQuestion) return null;
 
-  const isSelectedCorrect = selectedIdx === currentQuestion.correctIndex;
+  const isSelectedCorrect = answerStatus === 'correct';
   const progressPct = Math.round(((currentIndex + (answered ? 1 : 0)) / ROUND_SIZE) * 100);
+  const formatLabel = FORMAT_LABEL[currentQuestion.format ?? 'multiple_choice'];
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       {/* Top round status bar */}
       <div className="rounded-xl bg-[#131e36] border border-slate-800 px-5 py-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-200 font-semibold tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 text-slate-200 font-semibold tabular-nums">
             <span>
               Pergunta {currentIndex + 1} de {ROUND_SIZE}
             </span>
@@ -371,6 +372,10 @@ export function QuickQuizPanel({
               ·
             </span>
             <span className="font-mono text-amber-300">{currentQuestion.bnccCode}</span>
+            <span className="text-slate-600" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-emerald-300">{formatLabel}</span>
           </div>
 
           <div className="flex items-center gap-4 tabular-nums">
@@ -401,46 +406,14 @@ export function QuickQuizPanel({
           </h3>
         </div>
 
-        {/* Options grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {currentQuestion.options.map((opt, idx) => {
-            const isChoice = selectedIdx === idx;
-            const isCorrectOpt = idx === currentQuestion.correctIndex;
-
-            let btnStyle =
-              'bg-[#0e172a] border-slate-700/80 hover:border-amber-400/70 hover:bg-[#162340] text-slate-100';
-            if (answered) {
-              if (isCorrectOpt) {
-                btnStyle = 'bg-emerald-950/70 border-emerald-400 text-emerald-100';
-              } else if (isChoice) {
-                btnStyle = 'bg-rose-950/70 border-rose-500 text-rose-100';
-              } else {
-                btnStyle = 'bg-[#0e172a]/70 border-slate-800 text-slate-500';
-              }
-            }
-
-            return (
-              <button
-                key={`${currentQuestion.id}_${idx}`}
-                type="button"
-                disabled={answered}
-                onClick={() => handleSelectOption(idx)}
-                className={`text-left rounded-xl border p-4 transition-colors flex items-start gap-3 ${btnStyle}`}
-              >
-                <span className="w-7 h-7 rounded-lg bg-slate-800/90 border border-slate-700 flex items-center justify-center font-mono text-xs font-bold text-amber-300 shrink-0">
-                  {LETTERS[idx]}
-                </span>
-                <span className="text-sm font-medium leading-snug pt-0.5 flex-1">{opt}</span>
-                {answered && isCorrectOpt && (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-1" />
-                )}
-                {answered && isChoice && !isCorrectOpt && (
-                  <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-1" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* Multi-format interactive answer area */}
+        <QuestionInteraction
+          key={currentQuestion.id}
+          question={currentQuestion}
+          allowRetry={false}
+          locked={answered}
+          onAttempt={handleAttempt}
+        />
 
         {/* Optional hint before answering */}
         {!answered && (

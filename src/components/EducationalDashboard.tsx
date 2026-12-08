@@ -26,6 +26,7 @@ import { GRADE_PROFILES, MATO_GROSSO_MISSIONS } from '../data/missions';
 import type { BNCCQuestion, GradeLevel, PlayerProgress, SubjectArea } from '../types/game';
 import { AvatarPreview } from './AvatarPreview';
 import { QuickQuizPanel, type QuickQuizTopic } from './QuickQuizPanel';
+import { StarsEvolutionChart } from './StarsEvolutionChart';
 
 interface EducationalDashboardProps {
   progress: PlayerProgress;
@@ -310,6 +311,9 @@ export function EducationalDashboard({
               </div>
             </div>
           </div>
+
+          {/* Christmas Stars Progress Line Chart across Completed Missions */}
+          <StarsEvolutionChart progress={progress} onStartFlight={onClose} />
 
           {/* Subject Breakdown & Pedagogical Recommendation */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

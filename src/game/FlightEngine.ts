@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getSleighItem } from '../data/customization';
+import { pickMissionKnowledgeCollectibles } from '../data/knowledgeCollectibles';
 import type {
   AvatarConfig,
   CameraMode,
   FlightHUDState,
+  GradeLevel,
+  KnowledgeCollectibleFact,
   MissionCity,
   SleighConfig,
   WeatherCondition,
@@ -12,17 +15,20 @@ import type {
 import { festiveAudio } from './audio';
 import {
   createGiftParcel,
+  createKnowledgeCollectible,
   createLandmarkModel,
   createMatoGrossoHouse,
   createObstacleModel,
   createPortalGate,
   createSleighRig,
   type HouseEntity,
+  type KnowledgeCollectibleEntity,
   type ObstacleEntity,
   type PortalEntity,
   type SleighRig,
 } from './models';
 import {
+  createCollectibleGlyphTexture,
   createContactShadowTexture,
   createGroundTexture,
   createRoadTexture,
@@ -36,6 +42,7 @@ export interface FlightEngineCallbacks {
   onRequestDeliveryChallenge: (houseId: string, houseLabel: string) => void;
   onRequestPortalChallenge: (portalId: string, portalLabel: string) => void;
   onGiftDeliveredDirect: (houseId: string) => void;
+  onKnowledgeCollected: (fact: KnowledgeCollectibleFact) => void;
   onMissionReachedEnd: (stats: { presentsDelivered: number; portalsUnlocked: number }) => void;
 }
 
@@ -123,8 +130,12 @@ export class FlightEngine {
   private houses: HouseEntity[] = [];
   private obstacles: ObstacleEntity[] = [];
   private portals: PortalEntity[] = [];
+  private collectibles: KnowledgeCollectibleEntity[] = [];
+  private collectibleTextures: THREE.CanvasTexture[] = [];
   private flyingGifts: FlyingGift[] = [];
   private landmarkZ = -480;
+  private currentGrade: GradeLevel = 1;
+  private knowledgeCollected = 0;
 
   // Particle systems (trail + dynamic weather snow/fireflies + cloud canopy)
   private trailPoints: THREE.Points;
@@ -154,6 +165,8 @@ export class FlightEngine {
   private wobbleTimer = 0;
   private shieldHealth = 100;
   private sleighEnergy = 100;
+  private pendingEnergyDrain = 0;
+  private isDrainingEnergy = false;
   private isBoosting = false;
   private presentsDelivered = 0;
   private portalsUnlocked = 0;
@@ -399,10 +412,22 @@ export class FlightEngine {
     this.scene.add(this.sleighRig.group);
   }
 
-  public loadMission(mission: MissionCity, targetMode: 'showcase' | 'flight' = 'flight') {
+  public setGrade(grade: GradeLevel) {
+    this.currentGrade = grade;
+  }
+
+  public loadMission(
+    mission: MissionCity,
+    targetMode: 'showcase' | 'flight' = 'flight',
+    grade?: GradeLevel,
+  ) {
+    if (grade !== undefined) {
+      this.currentGrade = grade;
+    }
     this.currentMission = mission;
     this.mode = targetMode;
     this.paused = false;
+    festiveAudio.setCitySoundtrack(mission.id);
     if (targetMode === 'flight') {
       festiveAudio.unlock();
     } else {
@@ -411,9 +436,12 @@ export class FlightEngine {
     this.missionFinishedTriggered = false;
     this.presentsDelivered = 0;
     this.portalsUnlocked = 0;
+    this.knowledgeCollected = 0;
     this.comboCount = 0;
     this.shieldHealth = 100;
     this.sleighEnergy = 100;
+    this.pendingEnergyDrain = 0;
+    this.isDrainingEnergy = false;
     this.isBoosting = false;
     this.invulnTimer = 0;
     this.wobbleTimer = 0;
@@ -554,6 +582,30 @@ export class FlightEngine {
       this.obstacles.push(obs);
     }
 
+    // Build floating Knowledge Collectibles (golden letters & magical numbers) along the flight corridor
+    const collectibleFacts = pickMissionKnowledgeCollectibles(10, this.currentGrade);
+    const laneX = [0, -7.2, 6.4, -4.6, 8.2, -8.4, 4.2, -6.2, 7.2, 0];
+    const laneY = [11.2, 13.4, 9.6, 14.4, 10.6, 12.8, 9.4, 13.8, 11.4, 12.2];
+    const spanZ = Math.max(120, routeLen - 135);
+
+    collectibleFacts.forEach((fact, idx) => {
+      let z = -38 - (idx / Math.max(1, collectibleFacts.length - 1)) * spanZ;
+      if (portalPositions.some((pz) => Math.abs(z - pz) < 12)) {
+        z -= 15;
+      }
+      const x = laneX[idx % laneX.length];
+      const baseY = laneY[idx % laneY.length];
+      const glyphTex = createCollectibleGlyphTexture(fact.symbol, fact.kind, maxAniso);
+      this.collectibleTextures.push(glyphTex);
+
+      const entity = createKnowledgeCollectible(`kc_${mission.id}_${idx}`, fact, glyphTex);
+      entity.baseY = baseY;
+      entity.position.set(x, baseY, z);
+      entity.group.position.copy(entity.position);
+      this.worldGroup.add(entity.group);
+      this.collectibles.push(entity);
+    });
+
     // Place the Iconic Mato Grosso Historical Landmark at the end of the route
     const landmark = createLandmarkModel(mission.landmarkType);
     landmark.position.set(0, 0, this.landmarkZ);
@@ -652,6 +704,9 @@ export class FlightEngine {
     this.houses = [];
     this.obstacles = [];
     this.portals = [];
+    this.collectibles = [];
+    this.collectibleTextures.forEach((tex) => tex.dispose());
+    this.collectibleTextures = [];
     this.flyingGifts.forEach((g) => this.scene.remove(g.mesh));
     this.flyingGifts = [];
 
@@ -711,15 +766,26 @@ export class FlightEngine {
     return true;
   }
 
-  public completeDeliveryChallenge(houseId: string, wasCorrect: boolean) {
+  public queueEnergyDrain(amount: number) {
+    if (amount <= 0) return;
+    this.pendingEnergyDrain = Math.min(100, this.pendingEnergyDrain + amount);
+    this.isDrainingEnergy = this.pendingEnergyDrain > 0.05 && this.sleighEnergy > 0;
+    this.emitHud();
+  }
+
+  public completeDeliveryChallenge(houseId: string, wasCorrect: boolean, wrongAttempts = 0) {
     this.presentsDelivered += 1;
-    if (wasCorrect) {
+    if (wasCorrect && wrongAttempts === 0) {
       this.comboCount += 1;
+      this.pendingEnergyDrain = 0;
       this.sleighEnergy = Math.min(100, this.sleighEnergy + 38);
       festiveAudio.playGiftDelivered();
     } else {
       this.comboCount = 0;
-      this.sleighEnergy = Math.min(100, this.sleighEnergy + 12);
+      // Gradual energy loss proportional to mistakes made on the challenge
+      const drainAmount = Math.max(1, wrongAttempts) * 14;
+      this.pendingEnergyDrain = Math.min(100, this.pendingEnergyDrain + drainAmount);
+      this.isDrainingEnergy = this.sleighEnergy > 0;
     }
     const house = this.houses.find((h) => h.id === houseId);
     if (house) {
@@ -729,13 +795,19 @@ export class FlightEngine {
     this.emitHud();
   }
 
-  public unlockPortal(portalId: string) {
+  public unlockPortal(portalId: string, wrongAttempts = 0) {
     const portal = this.portals.find((p) => p.id === portalId);
     if (portal && !portal.unlocked) {
       portal.unlocked = true;
       portal.barrierMesh.visible = false;
       this.portalsUnlocked += 1;
-      this.sleighEnergy = Math.min(100, this.sleighEnergy + 20);
+      if (wrongAttempts === 0) {
+        this.pendingEnergyDrain = 0;
+        this.sleighEnergy = Math.min(100, this.sleighEnergy + 20);
+      } else {
+        this.pendingEnergyDrain = Math.min(100, this.pendingEnergyDrain + wrongAttempts * 14);
+        this.isDrainingEnergy = this.sleighEnergy > 0;
+      }
       festiveAudio.playPortalUnlock();
     }
     // Gently push sleigh past the portal plane so it doesn't re-trigger
@@ -897,6 +969,17 @@ export class FlightEngine {
         this.sleighEnergy = Math.max(0, this.sleighEnergy - dt * 26);
       }
 
+      // Smooth gradual energy loss after mistakes or obstacle bumps
+      if (this.pendingEnergyDrain > 0.05 && this.sleighEnergy > 0) {
+        const drainStep = Math.min(this.pendingEnergyDrain, dt * 9.5);
+        this.sleighEnergy = Math.max(0, this.sleighEnergy - drainStep);
+        this.pendingEnergyDrain = Math.max(0, this.pendingEnergyDrain - drainStep);
+        this.isDrainingEnergy = this.pendingEnergyDrain > 0.05 && this.sleighEnergy > 0;
+      } else {
+        this.pendingEnergyDrain = 0;
+        this.isDrainingEnergy = false;
+      }
+
       const lateralSpeed = 20;
       const verticalSpeed = 12;
       if (moveLeft) this.targetX -= lateralSpeed * dt;
@@ -907,13 +990,21 @@ export class FlightEngine {
       this.targetX = THREE.MathUtils.clamp(this.targetX, -19, 19);
       this.targetY = THREE.MathUtils.clamp(this.targetY, 6.2, 21);
 
-      const baseCruiseSpeed = 24 + this.currentMission.index * 1.4;
+      const lowEnergyFactor = this.sleighEnergy <= 15 ? 0.84 : 1.0;
+      const baseCruiseSpeed = (24 + this.currentMission.index * 1.4) * lowEnergyFactor;
       const targetSpeed = boostActive ? baseCruiseSpeed + 16 : baseCruiseSpeed;
       this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, 4.5, dt);
 
-      // Subtle visual trail intensification while boosting
+      // Subtle visual trail intensification while boosting & dimming when draining/low energy
       const trailMat = this.trailPoints.material as THREE.PointsMaterial;
-      trailMat.size = THREE.MathUtils.damp(trailMat.size, boostActive ? 1.75 : 1.15, 6.0, dt);
+      const targetTrailSize = boostActive ? 1.75 : this.isDrainingEnergy ? 0.78 : 1.15;
+      trailMat.size = THREE.MathUtils.damp(trailMat.size, targetTrailSize, 6.0, dt);
+      trailMat.opacity = THREE.MathUtils.damp(
+        trailMat.opacity,
+        this.sleighEnergy <= 15 ? 0.42 : this.isDrainingEnergy ? 0.58 : 0.9,
+        5.0,
+        dt,
+      );
 
       const prevX = this.sleighPos.x;
       const prevY = this.sleighPos.y;
@@ -979,7 +1070,45 @@ export class FlightEngine {
             this.wobbleTimer = 0.8;
             this.comboCount = 0;
             this.shieldHealth = Math.max(25, this.shieldHealth - 15);
+            this.pendingEnergyDrain = Math.min(100, this.pendingEnergyDrain + 12);
+            this.isDrainingEnergy = this.sleighEnergy > 0;
             festiveAudio.playObstacleBump(obs.collisionMaterial);
+          }
+        }
+      }
+
+      // Animate floating Knowledge Collectibles & detect sleigh pickup
+      for (const item of this.collectibles) {
+        if (!item.collected) {
+          const cy = item.baseY + Math.sin(this.elapsed * 2.4 + item.phase) * 0.72;
+          item.position.y = cy;
+          item.group.position.set(item.position.x, cy, item.position.z);
+          item.group.rotation.y += dt * 1.45;
+          item.haloRing.rotation.z += dt * 1.9;
+          item.sparkleOrbit.rotation.y -= dt * 2.4;
+
+          _vecA.copy(this.sleighPos);
+          _vecB.copy(item.position);
+          if (_vecA.distanceTo(_vecB) < 3.65) {
+            item.collected = true;
+            item.collectAnim = 0.001;
+            this.knowledgeCollected += 1;
+            this.sleighEnergy = Math.min(100, this.sleighEnergy + 6);
+            festiveAudio.playKnowledgeCollect();
+            this.callbacks.onKnowledgeCollected(item.fact);
+            this.emitHud();
+          }
+        } else if (item.collectAnim > 0 && item.collectAnim < 1) {
+          item.collectAnim = Math.min(1, item.collectAnim + dt * 2.8);
+          item.group.position.y += dt * 7.5;
+          item.group.rotation.y += dt * 14;
+          const popScale =
+            item.collectAnim < 0.28
+              ? 1 + item.collectAnim * 1.35
+              : Math.max(0.001, (1 - item.collectAnim) * 1.9);
+          item.group.scale.setScalar(popScale);
+          if (item.collectAnim >= 1) {
+            item.group.visible = false;
           }
         }
       }
@@ -1266,10 +1395,13 @@ export class FlightEngine {
       paused: this.paused,
       sleighEnergy: Math.round(this.sleighEnergy),
       isBoosting: this.isBoosting,
+      isDrainingEnergy: this.isDrainingEnergy,
       nextHouseCue,
       nextPortalCue,
       weather: this.currentWeather,
       weatherLabel: WEATHER_LABEL[this.currentWeather],
+      knowledgeCollected: this.knowledgeCollected,
+      knowledgeTotal: this.collectibles.length,
     });
   }
 
@@ -1306,6 +1438,7 @@ export class FlightEngine {
   public dispose() {
     this.disposed = true;
     festiveAudio.stopFlightAmbience();
+    festiveAudio.stopSoundtrack();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

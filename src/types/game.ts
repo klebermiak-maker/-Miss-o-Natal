@@ -8,6 +8,7 @@ export type ActiveScreen =
   | 'onboarding'
   | 'flight'
   | 'route_map'
+  | 'treasure_map'
   | 'garage'
   | 'avatar'
   | 'dashboard';
@@ -41,6 +42,46 @@ export interface SleighUpgradeItem {
   roughness?: number;
 }
 
+export type QuestionFormat =
+  | 'multiple_choice'
+  | 'true_false'
+  | 'matching'
+  | 'ordering'
+  | 'fill_blank'
+  | 'classification'
+  | 'image_choice';
+
+export interface QuestionVisualSpec {
+  id: string;
+  altText: string;
+  caption?: string;
+}
+
+export interface MatchingPair {
+  id: string;
+  left: string;
+  right: string;
+}
+
+export interface OrderingItem {
+  id: string;
+  label: string;
+}
+
+export interface ClassificationItem {
+  id: string;
+  label: string;
+  categoryIndex: number;
+}
+
+export interface ImageChoiceOption {
+  id: string;
+  visualId: string;
+  altText: string;
+  caption?: string;
+  isCorrect: boolean;
+}
+
 export interface BNCCQuestion {
   id: string;
   grade: GradeLevel;
@@ -53,6 +94,40 @@ export interface BNCCQuestion {
   correctIndex: number;
   hint: string;
   explanation: string;
+  /** Interactive closed-ended format (defaults to 'multiple_choice') */
+  format?: QuestionFormat;
+  /** Optional visual illustration that helps understand the prompt */
+  promptVisual?: QuestionVisualSpec;
+  /** Format 2: True / False */
+  trueFalse?: {
+    statement: string;
+    isTrue: boolean;
+  };
+  /** Format 3: Matching pairs */
+  matching?: {
+    instruction?: string;
+    pairs: MatchingPair[];
+  };
+  /** Format 4: Ordering sequence (items listed in correct target order; shuffled at runtime) */
+  ordering?: {
+    instruction?: string;
+    correctOrder: OrderingItem[];
+  };
+  /** Format 5: Fill-in-the-blank(s) with selectable bank (segments.length === answers.length + 1) */
+  fillBlank?: {
+    segments: string[];
+    answers: string[];
+    bank: string[];
+  };
+  /** Format 6: Classification into categories */
+  classification?: {
+    categories: string[];
+    items: ClassificationItem[];
+  };
+  /** Format 7: Image choice */
+  imageChoice?: {
+    options: ImageChoiceOption[];
+  };
 }
 
 export interface MissionCity {
@@ -95,6 +170,19 @@ export interface AttemptRecord {
   attemptsUsed: number;
 }
 
+export interface MissionStarRecord {
+  id: string;
+  cityId: string;
+  cityName: string;
+  cityIndex: number;
+  timestamp: number;
+  starsEarnedInMission: number;
+  cumulativeStars: number;
+  presentsDelivered: number;
+  questionsCorrect: number;
+  questionsTotal: number;
+}
+
 export interface PlayerProgress {
   onboarded: boolean;
   grade: GradeLevel;
@@ -111,6 +199,9 @@ export interface PlayerProgress {
   attempts: AttemptRecord[];
   unlockedAchievementIds: string[];
   lastDailyTipClaimDate?: string;
+  visitedCityIds?: string[];
+  readTreasureIds?: string[];
+  missionHistory?: MissionStarRecord[];
 }
 
 export interface NavigationTargetCue {
@@ -123,6 +214,19 @@ export interface NavigationTargetCue {
 }
 
 export type WeatherCondition = 'clear' | 'cloudy' | 'light_snow';
+
+export type KnowledgeCollectibleKind = 'letter' | 'number';
+
+export interface KnowledgeCollectibleFact {
+  id: string;
+  symbol: string;
+  kind: KnowledgeCollectibleKind;
+  title: string;
+  curiosity: string;
+  bonusStars: number;
+  minGrade: GradeLevel;
+  maxGrade: GradeLevel;
+}
 
 export interface FlightHUDState {
   cityIndex: number;
@@ -143,10 +247,13 @@ export interface FlightHUDState {
   paused: boolean;
   sleighEnergy: number;
   isBoosting: boolean;
+  isDrainingEnergy?: boolean;
   nextHouseCue?: NavigationTargetCue | null;
   nextPortalCue?: NavigationTargetCue | null;
   weather?: WeatherCondition;
   weatherLabel?: string;
+  knowledgeCollected?: number;
+  knowledgeTotal?: number;
 }
 
 export interface ActiveChallengePayload {

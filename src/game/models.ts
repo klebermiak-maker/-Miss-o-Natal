@@ -1072,3 +1072,122 @@ export function createPortalGate(id: string, label: string, zPosition: number): 
     unlocked: false,
   };
 }
+
+export interface KnowledgeCollectibleEntity {
+  id: string;
+  fact: import('../types/game').KnowledgeCollectibleFact;
+  group: THREE.Group;
+  haloRing: THREE.Mesh;
+  sparkleOrbit: THREE.Group;
+  position: THREE.Vector3;
+  baseY: number;
+  phase: number;
+  collected: boolean;
+  collectAnim: number;
+}
+
+/**
+ * Floating 3D Knowledge Collectible medallion (golden letters or magical numbers).
+ * Composite multi-part assembly: metallic coin body, beveled outer rim,
+ * double-sided high-contrast glyph plates, tilted glowing halo ring, and orbiting star facets.
+ */
+export function createKnowledgeCollectible(
+  id: string,
+  fact: import('../types/game').KnowledgeCollectibleFact,
+  glyphTexture: THREE.CanvasTexture,
+): KnowledgeCollectibleEntity {
+  const group = new THREE.Group();
+  const isLetter = fact.kind === 'letter';
+
+  const metalColor = isLetter ? 0xfacc15 : 0x38bdf8;
+  const emissiveColor = isLetter ? 0xd97706 : 0x0284c7;
+  const rimAccentColor = isLetter ? 0xfef08a : 0xbae6fd;
+
+  // 1. Metallic coin core cylinder (rotated so flat faces face +/- Z along flight corridor)
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: metalColor,
+    metalness: 0.85,
+    roughness: 0.22,
+    emissive: emissiveColor,
+    emissiveIntensity: 0.32,
+  });
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.42, 0.26, 28), coreMat);
+  core.rotation.x = Math.PI / 2;
+  group.add(core);
+
+  // 2. Sculpted outer metallic torus rim
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: rimAccentColor,
+    metalness: 0.92,
+    roughness: 0.16,
+    emissive: emissiveColor,
+    emissiveIntensity: 0.45,
+  });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.14, 12, 28), rimMat);
+  group.add(rim);
+
+  // 3. Front & back crisp CanvasTexture glyph faces (offset +/- 0.145 on Z to prevent Z-fighting)
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: glyphTexture,
+    roughness: 0.34,
+    metalness: 0.18,
+    emissive: emissiveColor,
+    emissiveMap: glyphTexture,
+    emissiveIntensity: 0.24,
+  });
+  const faceGeo = new THREE.CircleGeometry(1.34, 28);
+  const frontFace = new THREE.Mesh(faceGeo, faceMat);
+  frontFace.position.z = 0.145;
+  group.add(frontFace);
+
+  const backFace = new THREE.Mesh(faceGeo, faceMat);
+  backFace.position.z = -0.145;
+  backFace.rotation.y = Math.PI;
+  group.add(backFace);
+
+  // 4. Tilted outer luminous halo ring
+  const haloMat = new THREE.MeshStandardMaterial({
+    color: isLetter ? 0xfde047 : 0x7dd3fc,
+    emissive: isLetter ? 0xf59e0b : 0x0ea5e9,
+    emissiveIntensity: 1.15,
+    roughness: 0.25,
+    metalness: 0.5,
+  });
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.065, 8, 28), haloMat);
+  haloRing.rotation.x = Math.PI * 0.32;
+  haloRing.rotation.y = Math.PI * 0.18;
+  group.add(haloRing);
+
+  // 5. Twin orbiting diamond star facets
+  const sparkleOrbit = new THREE.Group();
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: isLetter ? 0xfacc15 : 0x38bdf8,
+    emissiveIntensity: 1.5,
+    roughness: 0.15,
+    metalness: 0.4,
+  });
+  const starGeo = new THREE.OctahedronGeometry(0.24, 0);
+  const starA = new THREE.Mesh(starGeo, starMat);
+  starA.position.set(2.05, 0.35, 0);
+  sparkleOrbit.add(starA);
+
+  const starB = new THREE.Mesh(starGeo, starMat);
+  starB.position.set(-2.05, -0.35, 0);
+  sparkleOrbit.add(starB);
+
+  group.add(sparkleOrbit);
+
+  return {
+    id,
+    fact,
+    group,
+    haloRing,
+    sparkleOrbit,
+    position: new THREE.Vector3(),
+    baseY: 11.5,
+    phase: Math.random() * Math.PI * 2,
+    collected: false,
+    collectAnim: 0,
+  };
+}

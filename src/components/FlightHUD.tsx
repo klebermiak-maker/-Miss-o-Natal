@@ -5,30 +5,42 @@ import {
   ArrowRight,
   ArrowUp,
   BarChart3,
+  BookOpen,
+  Calculator,
   Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Cloud,
+  Compass,
   Gift,
   KeyRound,
   Map as MapIcon,
   Maximize2,
   Minimize2,
   MoonStar,
+  Music,
   Navigation2,
   Paintbrush,
   Pause,
   Play,
   Snowflake,
+  Sparkles,
   Star,
   User,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
-import type { AvatarConfig, CameraMode, FlightHUDState, GradeLevel } from '../types/game';
+import type {
+  AvatarConfig,
+  CameraMode,
+  FlightHUDState,
+  GradeLevel,
+  KnowledgeCollectibleFact,
+} from '../types/game';
 import { AvatarPreview } from './AvatarPreview';
 
 interface FlightHUDProps {
@@ -38,13 +50,19 @@ interface FlightHUDProps {
   avatar: AvatarConfig;
   cameraMode: CameraMode;
   muted: boolean;
+  musicMuted: boolean;
+  soundtrackTitle: string;
   isFullscreen: boolean;
+  activeKnowledgeFact: KnowledgeCollectibleFact | null;
+  onDismissKnowledgeFact: () => void;
   onDropGift: () => void;
   onTogglePause: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
+  onToggleMusic: () => void;
   onToggleFullscreen: () => void;
   onOpenMap: () => void;
+  onOpenTreasureMap: () => void;
   onOpenGarage: () => void;
   onOpenAvatar: () => void;
   onOpenDashboard: () => void;
@@ -70,13 +88,19 @@ export function FlightHUD({
   avatar,
   cameraMode,
   muted,
+  musicMuted,
+  soundtrackTitle,
   isFullscreen,
+  activeKnowledgeFact,
+  onDismissKnowledgeFact,
   onDropGift,
   onTogglePause,
   onCycleCamera,
   onToggleMute,
+  onToggleMusic,
   onToggleFullscreen,
   onOpenMap,
+  onOpenTreasureMap,
   onOpenGarage,
   onOpenAvatar,
   onOpenDashboard,
@@ -110,12 +134,15 @@ export function FlightHUD({
 
   const progressPct = Math.round(hud.progressRatio * 100);
   const energyPct = Math.max(0, Math.min(100, Math.round(hud.sleighEnergy)));
+  const isDraining = Boolean(hud.isDrainingEnergy);
   const isLowEnergy = energyPct <= 25;
-  const energyBarColor = hud.isBoosting
-    ? 'bg-amber-400'
-    : isLowEnergy
-      ? 'bg-rose-500'
-      : 'bg-sky-400';
+  const energyBarColor = isDraining
+    ? 'bg-rose-500'
+    : hud.isBoosting
+      ? 'bg-amber-400'
+      : isLowEnergy
+        ? 'bg-rose-500'
+        : 'bg-sky-400';
   const nextHouse = hud.nextHouseCue;
   const nextPortal = hud.nextPortalCue;
 
@@ -172,6 +199,12 @@ export function FlightHUD({
                     <span className="text-sky-200/85">Visibilidade reduzida</span>
                   </>
                 )}
+              </div>
+            )}
+            {!muted && !musicMuted && (
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
+                <Music className="w-3 h-3 text-amber-400 shrink-0" />
+                <span className="truncate">{soundtrackTitle}</span>
               </div>
             )}
           </div>
@@ -265,6 +298,22 @@ export function FlightHUD({
               <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
               <span className="font-mono font-semibold text-amber-300">{stars}</span>
             </div>
+            {(hud.knowledgeTotal ?? 0) > 0 && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">
+                  /
+                </span>
+                <div
+                  className="flex items-center gap-1 tabular-nums whitespace-nowrap"
+                  title="Coletáveis de Conhecimento recolhidos nesta cidade"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                  <span className="font-mono font-semibold text-sky-200">
+                    {hud.knowledgeCollected ?? 0}/{hud.knowledgeTotal}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="pt-1.5 border-t border-slate-800/90">
@@ -272,17 +321,23 @@ export function FlightHUD({
               <div className="flex items-center gap-1.5 whitespace-nowrap">
                 <Zap
                   className={`w-3.5 h-3.5 shrink-0 ${
-                    hud.isBoosting
-                      ? 'text-amber-400 fill-amber-400'
-                      : isLowEnergy
-                        ? 'text-rose-400'
-                        : 'text-sky-400'
+                    isDraining
+                      ? 'text-rose-400'
+                      : hud.isBoosting
+                        ? 'text-amber-400 fill-amber-400'
+                        : isLowEnergy
+                          ? 'text-rose-400'
+                          : 'text-sky-400'
                   }`}
                 />
-                <span className="text-slate-300 font-medium">
-                  {hud.isBoosting ? 'Impulso ativo' : 'Energia do trenó'}
+                <span className={`font-medium ${isDraining ? 'text-rose-300' : 'text-slate-300'}`}>
+                  {isDraining
+                    ? 'Perdendo energia...'
+                    : hud.isBoosting
+                      ? 'Impulso ativo'
+                      : 'Energia do trenó'}
                 </span>
-                {energyGainFlash !== null && (
+                {energyGainFlash !== null && !isDraining && (
                   <span className="font-mono font-semibold text-emerald-400 tabular-nums">
                     +{energyGainFlash}%
                   </span>
@@ -290,10 +345,10 @@ export function FlightHUD({
               </div>
               <span
                 className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
-                  hud.isBoosting
-                    ? 'text-amber-300'
-                    : isLowEnergy
-                      ? 'text-rose-400'
+                  isDraining || isLowEnergy
+                    ? 'text-rose-400'
+                    : hud.isBoosting
+                      ? 'text-amber-300'
                       : 'text-sky-300'
                 }`}
               >
@@ -306,6 +361,11 @@ export function FlightHUD({
                 style={{ width: `${energyPct}%` }}
               />
             </div>
+            {energyPct <= 15 && !isDraining && (
+              <div className="mt-1 text-[10px] text-rose-300/90 whitespace-nowrap">
+                Energia baixa · Entregue presentes para recarregar
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -387,6 +447,78 @@ export function FlightHUD({
           <div className="text-[11px] font-medium text-amber-400">Marco Histórico de Mato Grosso</div>
           <div className="text-sm font-bold text-slate-50 whitespace-nowrap">
             {hud.nearbyLandmarkBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Knowledge Collectible Curiosity Banner (top-center, non-blocking) */}
+      {activeKnowledgeFact && !hud.paused && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-1/2 -translate-x-1/2 z-30 w-[min(470px,92vw)] pointer-events-auto rounded-xl bg-[#0c1322]/95 border px-3.5 py-3 shadow-2xl transition-all duration-200 ${
+            hud.nearbyLandmarkBanner ? 'top-36' : 'top-20'
+          } ${
+            activeKnowledgeFact.kind === 'letter'
+              ? 'border-amber-400/55'
+              : 'border-sky-400/55'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center font-black tracking-tight ${
+                activeKnowledgeFact.symbol.length > 2 ? 'text-sm' : 'text-lg'
+              } ${
+                activeKnowledgeFact.kind === 'letter'
+                  ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                  : 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+              }`}
+              aria-hidden="true"
+            >
+              {activeKnowledgeFact.symbol}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium flex-wrap">
+                {activeKnowledgeFact.kind === 'letter' ? (
+                  <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                ) : (
+                  <Calculator className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                )}
+                <span
+                  className={
+                    activeKnowledgeFact.kind === 'letter' ? 'text-amber-300' : 'text-sky-300'
+                  }
+                >
+                  {activeKnowledgeFact.kind === 'letter'
+                    ? 'Curiosidade Gramatical'
+                    : 'Curiosidade Matemática'}
+                </span>
+                <span className="text-slate-500" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                  +{activeKnowledgeFact.bonusStars} ★
+                </span>
+                <span className="text-slate-500" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono text-emerald-400 tabular-nums">+6% energia</span>
+              </div>
+              <div className="mt-0.5 text-sm font-bold text-slate-50 leading-snug">
+                {activeKnowledgeFact.title}
+              </div>
+              <p className="mt-1 text-xs text-slate-200 leading-relaxed">
+                {activeKnowledgeFact.curiosity}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissKnowledgeFact}
+              aria-label="Fechar curiosidade"
+              className="shrink-0 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
@@ -526,6 +658,15 @@ export function FlightHUD({
             </button>
             <button
               type="button"
+              onClick={onOpenTreasureMap}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+              title="Abrir Mapa de Tesouros Históricos de Mato Grosso"
+            >
+              <Compass className="w-3.5 h-3.5 text-amber-400" />
+              Tesouros MT
+            </button>
+            <button
+              type="button"
               onClick={onOpenGarage}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
             >
@@ -560,6 +701,19 @@ export function FlightHUD({
             >
               <Camera className="w-3.5 h-3.5" />
               <span className="hidden md:inline">{CAMERA_LABEL[cameraMode]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700/80 text-slate-300 transition-colors"
+              aria-label={musicMuted ? 'Ativar trilha regional' : 'Pausar trilha regional'}
+              title={
+                musicMuted
+                  ? `Ativar trilha: ${soundtrackTitle} (M)`
+                  : `Trilha regional: ${soundtrackTitle} (M)`
+              }
+            >
+              <Music className={`w-4 h-4 ${musicMuted || muted ? 'text-slate-500' : 'text-amber-400'}`} />
             </button>
             <button
               type="button"

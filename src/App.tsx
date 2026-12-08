@@ -7,6 +7,7 @@ import { MissionSummaryModal } from './components/MissionSummaryModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { RouteMapModal } from './components/RouteMapModal';
 import { SleighGarageModal } from './components/SleighGarageModal';
+import { TreasureMapModal } from './components/TreasureMapModal';
 import {
   findNewlyUnlockedAchievements,
   type AchievementDefinition,
@@ -17,6 +18,7 @@ import { getTodayDateKey } from './data/dailyTips';
 import { MATO_GROSSO_MISSIONS } from './data/missions';
 import { festiveAudio } from './game/audio';
 import { FlightEngine } from './game/FlightEngine';
+import { getCitySoundtrackTheme } from './game/soundtrackThemes';
 import type {
   ActiveChallengePayload,
   ActiveScreen,
@@ -26,7 +28,9 @@ import type {
   CameraMode,
   FlightHUDState,
   GradeLevel,
+  KnowledgeCollectibleFact,
   MissionCity,
+  MissionStarRecord,
   MissionSummary,
   PlayerProgress,
   SleighUpgradeItem,
@@ -52,9 +56,24 @@ function loadSavedProgress(): PlayerProgress {
       unlockedAchievementIds: Array.isArray(parsed.unlockedAchievementIds)
         ? parsed.unlockedAchievementIds
         : [],
+      visitedCityIds: Array.isArray(parsed.visitedCityIds)
+        ? Array.from(new Set(['itauba', ...parsed.visitedCityIds]))
+        : Array.from(
+            new Set([
+              'itauba',
+              ...(Array.isArray(parsed.completedCityIds) ? parsed.completedCityIds : []),
+            ]),
+          ),
+      readTreasureIds: Array.isArray(parsed.readTreasureIds) ? parsed.readTreasureIds : [],
+      missionHistory: Array.isArray(parsed.missionHistory) ? parsed.missionHistory : [],
     };
   } catch {
-    return DEFAULT_PROGRESS;
+    return {
+      ...DEFAULT_PROGRESS,
+      visitedCityIds: ['itauba'],
+      readTreasureIds: [],
+      missionHistory: [],
+    };
   }
 }
 
@@ -68,6 +87,7 @@ export default function App() {
   );
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [muted, setMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const appContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -95,6 +115,10 @@ export default function App() {
   const [activeChallenge, setActiveChallenge] = useState<ActiveChallengePayload | null>(null);
   const [missionSummary, setMissionSummary] = useState<MissionSummary | null>(null);
   const [achievementQueue, setAchievementQueue] = useState<AchievementDefinition[]>([]);
+  const [activeKnowledgeFact, setActiveKnowledgeFact] = useState<KnowledgeCollectibleFact | null>(
+    null,
+  );
+  const knowledgeTimerRef = useRef<number | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<FlightEngine | null>(null);
@@ -102,9 +126,14 @@ export default function App() {
   const activeCityRef = useRef<MissionCity>(MATO_GROSSO_MISSIONS[activeCityIndex]);
   const usedQuestionsRef = useRef<Set<string>>(new Set());
   const deliverySubjectBagRef = useRef<Array<'portugues' | 'matematica' | 'ortografia_gramatica'>>([]);
-  const missionStatsRef = useRef<{ questionsCorrect: number; questionsTotal: number }>({
+  const missionStatsRef = useRef<{
+    questionsCorrect: number;
+    questionsTotal: number;
+    starsEarnedDuringFlight: number;
+  }>({
     questionsCorrect: 0,
     questionsTotal: 0,
+    starsEarnedDuringFlight: 0,
   });
 
   useEffect(() => {
@@ -161,6 +190,7 @@ export default function App() {
           setHud(nextHud);
         },
         onGiftDeliveredDirect: () => {
+          missionStatsRef.current.starsEarnedDuringFlight += 15;
           setProgress((prev) => ({
             ...prev,
             stars: prev.stars + 15,
@@ -168,7 +198,24 @@ export default function App() {
             totalPresentsDelivered: prev.totalPresentsDelivered + 1,
           }));
         },
+        onKnowledgeCollected: (fact) => {
+          missionStatsRef.current.starsEarnedDuringFlight += fact.bonusStars;
+          setProgress((prev) => ({
+            ...prev,
+            stars: prev.stars + fact.bonusStars,
+            totalStarsEarned: prev.totalStarsEarned + fact.bonusStars,
+          }));
+          setActiveKnowledgeFact(fact);
+          if (knowledgeTimerRef.current !== null) {
+            window.clearTimeout(knowledgeTimerRef.current);
+          }
+          knowledgeTimerRef.current = window.setTimeout(() => {
+            setActiveKnowledgeFact(null);
+            knowledgeTimerRef.current = null;
+          }, 6500);
+        },
         onRequestDeliveryChallenge: (houseId, houseLabel) => {
+          setActiveKnowledgeFact(null);
           if (deliverySubjectBagRef.current.length === 0) {
             deliverySubjectBagRef.current = shuffleArray([
               'portugues',
@@ -194,6 +241,7 @@ export default function App() {
           });
         },
         onRequestPortalChallenge: (portalId, portalLabel) => {
+          setActiveKnowledgeFact(null);
           const question = pickQuestionForGrade(
             progressRef.current.grade,
             'ortografia_gramatica',
@@ -217,16 +265,38 @@ export default function App() {
             Math.max(progressRef.current.unlockedCityIndex, city.index + 1),
           );
 
+          const missionTotalStarsEarned =
+            missionStatsRef.current.starsEarnedDuringFlight + starsEarned;
+          const qCorrect = missionStatsRef.current.questionsCorrect;
+          const qTotal = missionStatsRef.current.questionsTotal;
+
           setProgress((prev) => {
             const completed = prev.completedCityIds.includes(city.id)
               ? prev.completedCityIds
               : [...prev.completedCityIds, city.id];
+            const visited = Array.from(new Set([...(prev.visitedCityIds || ['itauba']), city.id]));
+            const nextTotalStars = prev.totalStarsEarned + starsEarned;
+            const historyEntry: MissionStarRecord = {
+              id: `mh_${Date.now()}_${city.id}`,
+              cityId: city.id,
+              cityName: city.name,
+              cityIndex: city.index,
+              timestamp: Date.now(),
+              starsEarnedInMission: missionTotalStarsEarned,
+              cumulativeStars: nextTotalStars,
+              presentsDelivered,
+              questionsCorrect: qCorrect,
+              questionsTotal: qTotal,
+            };
+            const nextHistory = [...(prev.missionHistory || []), historyEntry].slice(-30);
             return {
               ...prev,
               stars: prev.stars + starsEarned,
-              totalStarsEarned: prev.totalStarsEarned + starsEarned,
+              totalStarsEarned: nextTotalStars,
               unlockedCityIndex: nextUnlocked,
               completedCityIds: completed,
+              visitedCityIds: visited,
+              missionHistory: nextHistory,
             };
           });
 
@@ -243,18 +313,26 @@ export default function App() {
       },
     );
 
+    engine.setGrade(progressRef.current.grade);
     engineRef.current = engine;
     return () => {
+      if (knowledgeTimerRef.current !== null) {
+        window.clearTimeout(knowledgeTimerRef.current);
+      }
       engine.dispose();
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep 3D sleigh & avatar synchronized whenever customization changes
+  // Keep 3D sleigh, avatar & grade synchronized whenever customization or grade changes
   useEffect(() => {
     engineRef.current?.updateCustomization(progress.sleigh, progress.avatar);
   }, [progress.sleigh, progress.avatar]);
+
+  useEffect(() => {
+    engineRef.current?.setGrade(progress.grade);
+  }, [progress.grade]);
 
   // Switch engine between turntable showcase mode and active flight based on current screen
   useEffect(() => {
@@ -269,6 +347,17 @@ export default function App() {
       engine.setPaused(true);
     }
   }, [activeScreen, activeChallenge, missionSummary]);
+
+  // Sync regional Mato Grosso + Christmas soundtrack volume/ducking with screen & pause state
+  useEffect(() => {
+    const city = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
+    festiveAudio.setCitySoundtrack(city.id);
+    if (activeScreen === 'flight' && !activeChallenge && !missionSummary && !hud.paused) {
+      festiveAudio.setSoundtrackMode('flight');
+    } else {
+      festiveAudio.setSoundtrackMode('ducked');
+    }
+  }, [activeCityIndex, activeScreen, activeChallenge, missionSummary, hud.paused]);
 
   const enterFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -333,11 +422,24 @@ export default function App() {
       enterFullscreen();
       setActiveCityIndex(city.index);
       activeCityRef.current = city;
-      missionStatsRef.current = { questionsCorrect: 0, questionsTotal: 0 };
+      missionStatsRef.current = {
+        questionsCorrect: 0,
+        questionsTotal: 0,
+        starsEarnedDuringFlight: 0,
+      };
       setMissionSummary(null);
       setActiveChallenge(null);
+      setActiveKnowledgeFact(null);
+      setProgress((prev) => {
+        const currentVisited = prev.visitedCityIds || ['itauba'];
+        if (currentVisited.includes(city.id)) return prev;
+        return {
+          ...prev,
+          visitedCityIds: [...currentVisited, city.id],
+        };
+      });
       setActiveScreen('flight');
-      engineRef.current?.loadMission(city, 'flight');
+      engineRef.current?.loadMission(city, 'flight', progressRef.current.grade);
     },
     [enterFullscreen],
   );
@@ -367,6 +469,7 @@ export default function App() {
       const reward = correctOnFirstTry ? 45 : 25;
 
       missionStatsRef.current.questionsTotal += 1;
+      missionStatsRef.current.starsEarnedDuringFlight += reward;
       if (correctOnFirstTry) {
         missionStatsRef.current.questionsCorrect += 1;
       }
@@ -400,10 +503,11 @@ export default function App() {
 
       setActiveChallenge(null);
 
+      const wrongAttempts = Math.max(0, attemptsUsed - 1);
       if (kind === 'delivery') {
-        engineRef.current?.completeDeliveryChallenge(entityId, correctOnFirstTry);
+        engineRef.current?.completeDeliveryChallenge(entityId, correctOnFirstTry, wrongAttempts);
       } else {
-        engineRef.current?.unlockPortal(entityId);
+        engineRef.current?.unlockPortal(entityId, wrongAttempts);
       }
     },
     [activeChallenge],
@@ -451,6 +555,25 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    festiveAudio.unlock();
+    setMusicMuted((prev) => {
+      const next = !prev;
+      festiveAudio.setMusicMuted(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onMusicKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyM' && document.activeElement?.tagName !== 'INPUT') {
+        handleToggleMusic();
+      }
+    };
+    window.addEventListener('keydown', onMusicKey);
+    return () => window.removeEventListener('keydown', onMusicKey);
+  }, [handleToggleMusic]);
 
   const handleTogglePause = useCallback(() => {
     const nextPaused = !hud.paused;
@@ -525,6 +648,20 @@ export default function App() {
     }));
   }, []);
 
+  const handleClaimTreasureRead = useCallback((cityId: string) => {
+    setProgress((prev) => {
+      const readList = prev.readTreasureIds || [];
+      if (readList.includes(cityId)) return prev;
+      festiveAudio.playKnowledgeCollect();
+      return {
+        ...prev,
+        stars: prev.stars + 10,
+        totalStarsEarned: prev.totalStarsEarned + 10,
+        readTreasureIds: [...readList, cityId],
+      };
+    });
+  }, []);
+
   return (
     <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
       {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
@@ -539,13 +676,27 @@ export default function App() {
           avatar={progress.avatar}
           cameraMode={cameraMode}
           muted={muted}
+          musicMuted={musicMuted}
+          soundtrackTitle={
+            getCitySoundtrackTheme((MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0]).id).title
+          }
           isFullscreen={isFullscreen}
+          activeKnowledgeFact={activeKnowledgeFact}
+          onDismissKnowledgeFact={() => {
+            if (knowledgeTimerRef.current !== null) {
+              window.clearTimeout(knowledgeTimerRef.current);
+              knowledgeTimerRef.current = null;
+            }
+            setActiveKnowledgeFact(null);
+          }}
           onDropGift={() => engineRef.current?.triggerGiftDrop()}
           onTogglePause={handleTogglePause}
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
           onOpenMap={() => setActiveScreen('route_map')}
+          onOpenTreasureMap={() => setActiveScreen('treasure_map')}
           onOpenGarage={() => setActiveScreen('garage')}
           onOpenAvatar={() => setActiveScreen('avatar')}
           onOpenDashboard={() => setActiveScreen('dashboard')}
@@ -585,6 +736,22 @@ export default function App() {
           claimedDailyTipToday={claimedDailyTipToday}
           onClaimDailyTipBonus={handleClaimDailyTipBonus}
           onSelectMission={startMission}
+          onOpenTreasureMap={() => setActiveScreen('treasure_map')}
+          onClose={() => setActiveScreen('flight')}
+        />
+      )}
+
+      {/* Interactive Mato Grosso Historical Treasure Map & Mini-Articles */}
+      {activeScreen === 'treasure_map' && (
+        <TreasureMapModal
+          unlockedCityIndex={progress.unlockedCityIndex}
+          completedCityIds={progress.completedCityIds}
+          visitedCityIds={progress.visitedCityIds || ['itauba']}
+          readTreasureIds={progress.readTreasureIds || []}
+          activeCityIndex={activeCityIndex}
+          onSelectMission={startMission}
+          onClaimTreasureRead={handleClaimTreasureRead}
+          onOpenRouteMap={() => setActiveScreen('route_map')}
           onClose={() => setActiveScreen('flight')}
         />
       )}
@@ -616,6 +783,7 @@ export default function App() {
         <ChallengeModal
           key={activeChallenge.entityId + activeChallenge.question.id}
           challenge={activeChallenge}
+          currentEnergy={hud.sleighEnergy}
           onResolve={handleChallengeResolve}
         />
       )}
