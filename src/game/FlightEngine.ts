@@ -43,14 +43,14 @@ import {
   createWoodTexture,
 } from './textures';
 
-export interface FlightEngineCallbacks {
-  onHudUpdate: (state: FlightHUDState) => void;
-  onRequestDeliveryChallenge: (houseId: string, houseLabel: string) => void;
-  onRequestPortalChallenge: (portalId: string, portalLabel: string) => void;
-  onGiftDeliveredDirect: (houseId: string) => void;
-  onKnowledgeCollected: (fact: KnowledgeCollectibleFact) => void;
-  onMissionReachedEnd: (stats: { presentsDelivered: number; portalsUnlocked: number }) => void;
-}
+import {
+  isInteractiveElementFocused,
+  type FlightEngineCallbacks,
+  type FlightEngineController,
+  type VirtualInputState,
+} from './flightEngineTypes';
+
+export type { FlightEngineCallbacks, FlightEngineController, VirtualInputState };
 
 interface FlyingGift {
   mesh: THREE.Group;
@@ -136,7 +136,8 @@ const WEATHER_BY_CITY: Record<string, [WeatherCondition, WeatherCondition, Weath
   cuiaba: ['cloudy', 'light_snow', 'clear'],
 };
 
-export class FlightEngine {
+export class FlightEngine implements FlightEngineController {
+  public readonly renderMode = '3d' as const;
   private container: HTMLElement;
   private callbacks: FlightEngineCallbacks;
   private isSoftwareGl: boolean;
@@ -2663,9 +2664,19 @@ export class FlightEngine {
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
-    const activeTag = document.activeElement?.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
-      return;
+    const interactiveFocused = isInteractiveElementFocused();
+    if (interactiveFocused) {
+      // Allow Tab + Enter/Space and text typing on focused UI buttons/inputs without hijacking
+      const activeTag = document.activeElement?.tagName;
+      if (
+        activeTag === 'INPUT' ||
+        activeTag === 'TEXTAREA' ||
+        activeTag === 'SELECT' ||
+        e.code === 'Space' ||
+        e.code === 'Enter'
+      ) {
+        return;
+      }
     }
     festiveAudio.unlock();
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -2674,7 +2685,7 @@ export class FlightEngine {
       }
     }
     this.keys.add(e.code);
-    if (e.code === 'Space' && this.mode === 'flight' && !this.paused) {
+    if (e.code === 'Space' && this.mode === 'flight' && !this.paused && !interactiveFocused) {
       this.triggerGiftDrop();
     }
   };
@@ -2694,6 +2705,9 @@ export class FlightEngine {
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
+    if (!this.disposed) {
+      this.callbacks.onWebGLContextLost?.();
+    }
   };
 
   public dispose() {

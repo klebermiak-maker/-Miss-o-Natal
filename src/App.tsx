@@ -7,6 +7,7 @@ import { MissionSummaryModal } from './components/MissionSummaryModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { RouteMapModal } from './components/RouteMapModal';
 import { SleighGarageModal } from './components/SleighGarageModal';
+import { StartScreen } from './components/StartScreen';
 import { TreasureMapModal } from './components/TreasureMapModal';
 import {
   findNewlyUnlockedAchievements,
@@ -18,7 +19,12 @@ import { getTodayDateKey } from './data/dailyTips';
 import { buildBR163DistanceQuestion } from './data/distanceQuestions';
 import { MATO_GROSSO_MISSIONS } from './data/missions';
 import { festiveAudio } from './game/audio';
-import { FlightEngine } from './game/FlightEngine';
+import { createResilientFlightEngine } from './game/createFlightEngine';
+import {
+  isTextEntryFocused,
+  type FlightEngineCallbacks,
+  type FlightEngineController,
+} from './game/flightEngineTypes';
 import {
   getLiveLegDistanceInfo,
   MatoGrossoMapsProvider,
@@ -33,6 +39,7 @@ import type {
   AvatarConfig,
   BNCCQuestion,
   CameraMode,
+  EngineRenderMode,
   FlightHUDState,
   GradeLevel,
   KnowledgeCollectibleFact,
@@ -104,12 +111,12 @@ function RouteDataRefSync({
 
 export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(loadSavedProgress);
-  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() =>
-    loadSavedProgress().onboarded ? 'route_map' : 'onboarding',
-  );
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>('start');
   const [activeCityIndex, setActiveCityIndex] = useState<number>(() =>
     Math.min(loadSavedProgress().unlockedCityIndex, MATO_GROSSO_MISSIONS.length - 1),
   );
+  const [renderMode, setRenderMode] = useState<EngineRenderMode>('3d');
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [muted, setMuted] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
@@ -157,8 +164,9 @@ export default function App() {
   const knowledgeTimerRef = useRef<number | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const engineRef = useRef<FlightEngine | null>(null);
+  const engineRef = useRef<FlightEngineController | null>(null);
   const progressRef = useRef<PlayerProgress>(progress);
+  const activeScreenRef = useRef<ActiveScreen>(activeScreen);
   const activeCityRef = useRef<MissionCity>(MATO_GROSSO_MISSIONS[activeCityIndex]);
   const routeDataRef = useRef<ResolvedMatoGrossoRoute | null>(null);
   const hudProgressRef = useRef<number>(0);
@@ -212,19 +220,18 @@ export default function App() {
     activeCityRef.current = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
   }, [activeCityIndex]);
 
-  // Mount WebGL FlightEngine ONCE in an isolated container so UI state updates never tear down the 3D canvas
+  useEffect(() => {
+    activeScreenRef.current = activeScreen;
+  }, [activeScreen]);
+
+  // Mount resilient 3D/2D FlightEngine ONCE in an isolated container so UI & Start screen work independently of WebGL
   useEffect(() => {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
 
     const initialCity = MATO_GROSSO_MISSIONS[activeCityIndex] || MATO_GROSSO_MISSIONS[0];
 
-    const engine = new FlightEngine(
-      mountEl,
-      initialCity,
-      progressRef.current.sleigh,
-      progressRef.current.avatar,
-      {
+    const buildEngineCallbacks = (): FlightEngineCallbacks => ({
         onHudUpdate: (nextHud) => {
           hudProgressRef.current = nextHud.progressRatio;
           setHud(nextHud);
@@ -384,17 +391,48 @@ export default function App() {
             isFinalJourneyComplete: city.index === MATO_GROSSO_MISSIONS.length - 1,
           });
         },
-      },
+        onWebGLContextLost: () => {
+          if (engineRef.current?.renderMode === '2d') return;
+          engineRef.current?.dispose();
+          const currentCity = activeCityRef.current || MATO_GROSSO_MISSIONS[0];
+          const fallback = createResilientFlightEngine(
+            mountEl,
+            currentCity,
+            progressRef.current.sleigh,
+            progressRef.current.avatar,
+            buildEngineCallbacks(),
+            { force2D: true },
+          );
+          fallback.engine.setGrade(progressRef.current.grade);
+          fallback.engine.setBaseSpeedMultiplier(progressRef.current.sleighSpeedMultiplier ?? 1.0);
+          if (activeScreenRef.current === 'flight') {
+            fallback.engine.loadMission(currentCity, 'flight', progressRef.current.grade);
+          }
+          engineRef.current = fallback.engine;
+          setRenderMode('2d');
+          setFallbackReason('Contexto WebGL perdido durante a execução');
+        },
+      });
+
+    const created = createResilientFlightEngine(
+      mountEl,
+      initialCity,
+      progressRef.current.sleigh,
+      progressRef.current.avatar,
+      buildEngineCallbacks(),
     );
 
-    engine.setGrade(progressRef.current.grade);
-    engine.setBaseSpeedMultiplier(progressRef.current.sleighSpeedMultiplier ?? 1.0);
-    engineRef.current = engine;
+    created.engine.setGrade(progressRef.current.grade);
+    created.engine.setBaseSpeedMultiplier(progressRef.current.sleighSpeedMultiplier ?? 1.0);
+    engineRef.current = created.engine;
+    setRenderMode(created.renderMode);
+    setFallbackReason(created.fallbackReason);
+
     return () => {
       if (knowledgeTimerRef.current !== null) {
         window.clearTimeout(knowledgeTimerRef.current);
       }
-      engine.dispose();
+      engineRef.current?.dispose();
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -420,7 +458,12 @@ export default function App() {
     if (activeScreen === 'flight') {
       engine.setMode('flight');
       engine.setPaused(Boolean(activeChallenge || missionSummary));
-    } else if (activeScreen === 'garage' || activeScreen === 'onboarding' || activeScreen === 'avatar') {
+    } else if (
+      activeScreen === 'start' ||
+      activeScreen === 'garage' ||
+      activeScreen === 'onboarding' ||
+      activeScreen === 'avatar'
+    ) {
       engine.setMode('showcase');
     } else {
       engine.setPaused(true);
@@ -482,7 +525,7 @@ export default function App() {
       setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'KeyF' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.code === 'KeyF' && !isTextEntryFocused()) {
         handleToggleFullscreen();
       }
     };
@@ -523,6 +566,35 @@ export default function App() {
       engineRef.current?.loadMission(city, 'flight', progressRef.current.grade);
     },
     [enterFullscreen],
+  );
+
+  const handleStartFromTitle = useCallback(
+    (grade: GradeLevel, studentName: string) => {
+      const nextCity =
+        MATO_GROSSO_MISSIONS[
+          Math.min(progressRef.current.unlockedCityIndex, MATO_GROSSO_MISSIONS.length - 1)
+        ] || MATO_GROSSO_MISSIONS[0];
+      setProgress((prev) => ({
+        ...prev,
+        onboarded: true,
+        grade,
+        avatar: {
+          ...prev.avatar,
+          name: studentName.trim() || prev.avatar.name || 'Ajudante',
+        },
+      }));
+      progressRef.current = {
+        ...progressRef.current,
+        onboarded: true,
+        grade,
+        avatar: {
+          ...progressRef.current.avatar,
+          name: studentName.trim() || progressRef.current.avatar.name || 'Ajudante',
+        },
+      };
+      startMission(nextCity);
+    },
+    [startMission],
   );
 
   const handleOnboardingComplete = useCallback(
@@ -648,7 +720,7 @@ export default function App() {
 
   useEffect(() => {
     const onMusicKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.code === 'KeyM' && !isTextEntryFocused()) {
         handleToggleMusic();
       }
     };
@@ -779,13 +851,41 @@ export default function App() {
           </div>
         )}
 
-        {/* Dedicated isolated WebGL canvas container (100vw x 100vh) */}
-        <div ref={canvasMountRef} className="fixed inset-0 z-0 w-full h-full" />
+        {/* Dedicated isolated 3D WebGL or 2D Canvas container (100vw x 100vh) */}
+        <div
+          ref={canvasMountRef}
+          data-render-mode={renderMode}
+          className="fixed inset-0 z-0 w-full h-full bg-gradient-to-b from-[#0a1228] via-[#112142] to-[#0b1322]"
+        />
+
+      {/* Independent Start Screen with Iniciar button (works regardless of WebGL / 3D status) */}
+      {activeScreen === 'start' && (
+        <StartScreen
+          initialGrade={progress.grade}
+          initialAvatar={progress.avatar}
+          nextCity={
+            MATO_GROSSO_MISSIONS[
+              Math.min(progress.unlockedCityIndex, MATO_GROSSO_MISSIONS.length - 1)
+            ] || MATO_GROSSO_MISSIONS[0]
+          }
+          completedCount={progress.completedCityIds.length}
+          stars={progress.stars}
+          renderMode={renderMode}
+          fallbackReason={fallbackReason}
+          claimedDailyTipToday={claimedDailyTipToday}
+          onClaimDailyTipBonus={handleClaimDailyTipBonus}
+          onStart={handleStartFromTitle}
+          onOpenAvatar={() => setActiveScreen('avatar')}
+          onOpenRouteMap={() => setActiveScreen('route_map')}
+          onOpenDashboard={() => setActiveScreen('dashboard')}
+        />
+      )}
 
       {/* Active Flight HUD */}
       {activeScreen === 'flight' && !activeChallenge && !missionSummary && (
         <FlightHUD
           hud={hud}
+          renderMode={renderMode}
           stars={progress.stars}
           grade={progress.grade}
           avatar={progress.avatar}
@@ -840,7 +940,7 @@ export default function App() {
           initialGrade={progress.grade}
           initialAvatar={progress.avatar}
           onComplete={handleOnboardingComplete}
-          onCancel={() => setActiveScreen('flight')}
+          onCancel={() => setActiveScreen(progress.onboarded ? 'flight' : 'start')}
         />
       )}
 
@@ -854,7 +954,7 @@ export default function App() {
           onClaimDailyTipBonus={handleClaimDailyTipBonus}
           onSelectMission={startMission}
           onOpenTreasureMap={() => setActiveScreen('treasure_map')}
-          onClose={() => setActiveScreen('flight')}
+          onClose={() => setActiveScreen(progress.onboarded ? 'flight' : 'start')}
         />
       )}
 
@@ -869,13 +969,14 @@ export default function App() {
           onSelectMission={startMission}
           onClaimTreasureRead={handleClaimTreasureRead}
           onOpenRouteMap={() => setActiveScreen('route_map')}
-          onClose={() => setActiveScreen('flight')}
+          onClose={() => setActiveScreen(progress.onboarded ? 'flight' : 'start')}
         />
       )}
 
-      {/* Sleigh Customization Workshop (Live 3D Showcase) */}
+      {/* Sleigh Customization Workshop (Live 3D/2D Showcase) */}
       {activeScreen === 'garage' && (
         <SleighGarageModal
+          renderMode={renderMode}
           stars={progress.stars}
           sleigh={progress.sleigh}
           unlockedIds={progress.unlockedSleighItems}
@@ -891,7 +992,7 @@ export default function App() {
           onChangeGrade={handleChangeGrade}
           onQuickQuizAnswer={handleQuickQuizAnswer}
           onQuickQuizRoundBonus={handleQuickQuizRoundBonus}
-          onClose={() => setActiveScreen('flight')}
+          onClose={() => setActiveScreen(progress.onboarded ? 'flight' : 'start')}
         />
       )}
 

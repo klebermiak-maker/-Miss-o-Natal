@@ -413,7 +413,7 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                         setSelectedIndex(idx);
                       }
                     }}
-                    className="cursor-pointer focus:outline-none"
+                    className="cursor-pointer"
                   >
                     {/* Generous invisible hit area for effortless touch & pointer selection */}
                     <circle cx={pt.x} cy={pt.y} r="18" fill="transparent" />

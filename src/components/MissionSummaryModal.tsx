@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ArrowRight, BarChart3, MailOpen, Paintbrush, RotateCcw, Star, Trophy } from 'lucide-react';
 import type { MissionSummary } from '../types/game';
 import { CityPostcardStreetView } from './CityPostcardStreetView';
@@ -28,6 +29,11 @@ export function MissionSummaryModal({
     starsEarned,
     isFinalJourneyComplete,
   } = summary;
+  const primaryActionRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    primaryActionRef.current?.focus();
+  }, [city.id]);
 
   return (
     <div
@@ -128,6 +134,7 @@ export function MissionSummaryModal({
 
             {hasNextCity ? (
               <button
+                ref={primaryActionRef}
                 type="button"
                 onClick={onNextCity}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors whitespace-nowrap"
@@ -137,6 +144,7 @@ export function MissionSummaryModal({
               </button>
             ) : (
               <button
+                ref={primaryActionRef}
                 type="button"
                 onClick={onOpenGarage}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors whitespace-nowrap"

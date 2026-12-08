@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -43,9 +43,11 @@ import {
   getLiveLegDistanceInfo,
   useMatoGrossoMaps,
 } from '../game/matoGrossoRouteContext';
+import { isTextEntryFocused } from '../game/flightEngineTypes';
 import type {
   AvatarConfig,
   CameraMode,
+  EngineRenderMode,
   FlightHUDState,
   GradeLevel,
   KnowledgeCollectibleFact,
@@ -55,6 +57,7 @@ import { MatoGrossoGoogleMap } from './MatoGrossoGoogleMap';
 
 interface FlightHUDProps {
   hud: FlightHUDState;
+  renderMode?: EngineRenderMode;
   stars: number;
   grade: GradeLevel;
   avatar: AvatarConfig;
@@ -95,6 +98,7 @@ const CAMERA_LABEL: Record<CameraMode, string> = {
 
 export function FlightHUD({
   hud,
+  renderMode = '3d',
   stars,
   grade,
   avatar,
@@ -154,13 +158,34 @@ export function FlightHUD({
         setFlightSettingsOpen(false);
         return;
       }
-      if (e.code === 'KeyH' && document.activeElement?.tagName !== 'INPUT') {
+      if (e.code === 'KeyH' && !isTextEntryFocused()) {
         setDockCollapsed((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [flightSettingsOpen]);
+
+  // Helper for D-pad & boost buttons so Tab + Enter / Space works reliably alongside pointer hold
+  const makeHoldControlHandlers = (key: 'left' | 'right' | 'up' | 'down' | 'boost') => ({
+    onPointerDown: () => onVirtualInput({ [key]: true }),
+    onPointerUp: () => onVirtualInput({ [key]: false }),
+    onPointerLeave: () => onVirtualInput({ [key]: false }),
+    onPointerCancel: () => onVirtualInput({ [key]: false }),
+    onBlur: () => onVirtualInput({ [key]: false }),
+    onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onVirtualInput({ [key]: true });
+      }
+    },
+    onKeyUp: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onVirtualInput({ [key]: false });
+      }
+    },
+  });
 
   const speedPct = Math.round(Math.max(0.5, Math.min(1.2, sleighSpeedMultiplier)) * 100);
   const estimatedCruiseKmh = Math.round((24 + hud.cityIndex * 1.4) * (speedPct / 100) * 4.8);
@@ -219,6 +244,12 @@ export function FlightHUD({
               <span className="font-mono tabular-nums text-slate-400 whitespace-nowrap">
                 {progressPct}%
               </span>
+              {renderMode === '2d' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-sky-300 font-semibold whitespace-nowrap">2D</span>
+                </>
+              )}
             </div>
             <div className="mt-1.5 h-1.5 w-36 sm:w-48 rounded-full bg-slate-800 overflow-hidden">
               <div
@@ -808,9 +839,7 @@ export function FlightHUD({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onPointerDown={() => onVirtualInput({ left: true })}
-              onPointerUp={() => onVirtualInput({ left: false })}
-              onPointerLeave={() => onVirtualInput({ left: false })}
+              {...makeHoldControlHandlers('left')}
               className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
               aria-label="Mover para esquerda"
               title="Esquerda (A ou Seta Esquerda)"
@@ -819,9 +848,7 @@ export function FlightHUD({
             </button>
             <button
               type="button"
-              onPointerDown={() => onVirtualInput({ up: true })}
-              onPointerUp={() => onVirtualInput({ up: false })}
-              onPointerLeave={() => onVirtualInput({ up: false })}
+              {...makeHoldControlHandlers('up')}
               className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
               aria-label="Subir"
               title="Subir (W ou Seta Cima)"
@@ -830,9 +857,7 @@ export function FlightHUD({
             </button>
             <button
               type="button"
-              onPointerDown={() => onVirtualInput({ down: true })}
-              onPointerUp={() => onVirtualInput({ down: false })}
-              onPointerLeave={() => onVirtualInput({ down: false })}
+              {...makeHoldControlHandlers('down')}
               className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
               aria-label="Descer"
               title="Descer (S ou Seta Baixo)"
@@ -841,9 +866,7 @@ export function FlightHUD({
             </button>
             <button
               type="button"
-              onPointerDown={() => onVirtualInput({ right: true })}
-              onPointerUp={() => onVirtualInput({ right: false })}
-              onPointerLeave={() => onVirtualInput({ right: false })}
+              {...makeHoldControlHandlers('right')}
               className="p-2 rounded-lg bg-[#152038] hover:bg-[#1e2d4f] border border-slate-700 text-slate-200 active:bg-amber-500 active:text-slate-950"
               aria-label="Mover para direita"
               title="Direita (D ou Seta Direita)"
@@ -867,10 +890,7 @@ export function FlightHUD({
 
             <button
               type="button"
-              onPointerDown={() => onVirtualInput({ boost: true })}
-              onPointerUp={() => onVirtualInput({ boost: false })}
-              onPointerLeave={() => onVirtualInput({ boost: false })}
-              onPointerCancel={() => onVirtualInput({ boost: false })}
+              {...makeHoldControlHandlers('boost')}
               disabled={energyPct < 6 && !hud.isBoosting}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 hud.isBoosting

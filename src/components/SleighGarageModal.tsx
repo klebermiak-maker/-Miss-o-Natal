@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Lock, Sparkles, Star, X } from 'lucide-react';
 import { SLEIGH_CATALOG } from '../data/customization';
-import type { SleighConfig, SleighUpgradeItem } from '../types/game';
+import type { EngineRenderMode, SleighConfig, SleighUpgradeItem } from '../types/game';
 
 interface SleighGarageModalProps {
+  renderMode?: EngineRenderMode;
   stars: number;
   sleigh: SleighConfig;
   unlockedIds: string[];
@@ -19,6 +20,7 @@ const CATEGORIES: Array<{ id: SleighUpgradeItem['category']; label: string }> = 
 ];
 
 export function SleighGarageModal({
+  renderMode = '3d',
   stars,
   sleigh,
   unlockedIds,
@@ -26,6 +28,14 @@ export function SleighGarageModal({
   onClose,
 }: SleighGarageModalProps) {
   const [activeCategory, setActiveCategory] = useState<SleighUpgradeItem['category']>('hull');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const items = SLEIGH_CATALOG.filter((item) => item.category === activeCategory);
 
@@ -37,11 +47,18 @@ export function SleighGarageModal({
   };
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col justify-end p-4 md:p-6">
-      {/* Top Floating Header leaving the 3D Sleigh turntable center unobstructed */}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Oficina do Trenó"
+      className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col justify-end p-4 md:p-6"
+    >
+      {/* Top Floating Header leaving the Sleigh turntable center unobstructed */}
       <div className="fixed top-4 left-4 right-4 flex items-center justify-between gap-4 pointer-events-none">
         <div className="pointer-events-auto rounded-xl bg-[#0e172a]/92 border border-slate-700/80 px-5 py-3">
-          <div className="text-xs text-amber-400 font-medium">Oficina do Trenó · Visualização 3D ao vivo</div>
+          <div className="text-xs text-amber-400 font-medium">
+            Oficina do Trenó · Visualização {renderMode === '2d' ? '2D' : '3D'} ao vivo
+          </div>
           <h2 className="text-lg font-bold text-slate-50">Personalize seu Trenó Voador</h2>
         </div>
 

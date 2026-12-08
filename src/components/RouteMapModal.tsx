@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { CheckCircle2, Compass, Lock, MapPin, Play, X } from 'lucide-react';
 import { MATO_GROSSO_MISSIONS } from '../data/missions';
 import type { MissionCity } from '../types/game';
@@ -24,15 +25,28 @@ export function RouteMapModal({
   onOpenTreasureMap,
   onClose,
 }: RouteMapModalProps) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/80 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="route-map-title"
+      className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/80 overflow-y-auto"
+    >
       <div className="w-full max-w-5xl rounded-2xl bg-[#0e172a] border border-slate-700/80 shadow-2xl overflow-hidden my-auto">
         <div className="flex items-center justify-between gap-4 px-6 py-5 border-b border-slate-800">
           <div>
             <p className="text-xs font-medium text-amber-400">
               Trajeto BR-163 e Serra · 590 km de Itaúba até Cuiabá
             </p>
-            <h2 className="text-2xl font-bold text-slate-50 mt-1">
+            <h2 id="route-map-title" className="text-2xl font-bold text-slate-50 mt-1">
               Mapa da Rota Natalina em Mato Grosso
             </h2>
           </div>

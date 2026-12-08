@@ -44,7 +44,12 @@ export function OnboardingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/75 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'onboarding' ? 'Configuração inicial do aluno' : 'Personalizar avatar'}
+      className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/75 overflow-y-auto"
+    >
       <div className="w-full max-w-4xl rounded-2xl bg-[#0e172a] border border-slate-700/80 shadow-2xl overflow-hidden my-auto">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-4 px-6 py-5 border-b border-slate-800">
@@ -101,7 +106,7 @@ export function OnboardingModal({
                     value={avatar.name}
                     onChange={(e) => setAvatar({ ...avatar, name: e.target.value })}
                     placeholder="Ex: Maria, João, Ana..."
-                    className="w-full px-4 py-2.5 rounded-lg bg-[#16213a] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
+                    className="w-full px-4 py-2.5 rounded-lg bg-[#16213a] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-amber-400 transition-colors"
                   />
                 </div>
 
@@ -205,7 +210,7 @@ export function OnboardingModal({
                     maxLength={24}
                     value={avatar.name}
                     onChange={(e) => setAvatar({ ...avatar, name: e.target.value })}
-                    className="w-full text-center px-3 py-2 rounded-lg bg-[#0e172a] border border-slate-700 text-slate-100 font-semibold text-base focus:outline-none focus:border-amber-400"
+                    className="w-full text-center px-3 py-2 rounded-lg bg-[#0e172a] border border-slate-700 text-slate-100 font-semibold text-base focus:border-amber-400"
                   />
                   <p className="text-xs text-slate-400 mt-2">
                     {grade}º Ano · Copiloto ao lado do Papai Noel no trenó 3D

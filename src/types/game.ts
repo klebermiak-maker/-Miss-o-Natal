@@ -4,7 +4,10 @@ export type SubjectArea = 'portugues' | 'matematica' | 'ortografia_gramatica';
 
 export type CameraMode = 'chase' | 'cinematic' | 'cockpit';
 
+export type EngineRenderMode = '3d' | '2d';
+
 export type ActiveScreen =
+  | 'start'
   | 'onboarding'
   | 'flight'
   | 'route_map'

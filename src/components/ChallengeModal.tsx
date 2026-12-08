@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   BookOpenCheck,
@@ -34,6 +34,18 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
   const [wrongCount, setWrongCount] = useState(0);
   const [showHelp, setShowHelp] = useState(false);
   const [solved, setSolved] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const continueBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, [question.id]);
+
+  useEffect(() => {
+    if (solved) {
+      continueBtnRef.current?.focus();
+    }
+  }, [solved]);
 
   const bnccGuide = getBnccCompetencyGuide(
     question.bnccCode,
@@ -66,8 +78,17 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060b16]/82 overflow-y-auto">
-      <div className="w-full max-w-2xl rounded-2xl bg-[#0e172a] border border-slate-700 shadow-2xl overflow-hidden my-auto">
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060b16]/82 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="challenge-modal-title"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-2xl rounded-2xl bg-[#0e172a] border border-slate-700 shadow-2xl overflow-hidden my-auto"
+      >
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-800 flex items-start justify-between gap-4">
           <div>
@@ -83,7 +104,9 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
                 <span className="text-sky-300">{formatLabel}</span>
               </span>
             </div>
-            <h2 className="text-xl font-bold text-slate-50 mt-1">{title}</h2>
+            <h2 id="challenge-modal-title" className="text-xl font-bold text-slate-50 mt-1">
+              {title}
+            </h2>
             <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
           </div>
           {!solved && (
@@ -213,6 +236,7 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
           {solved && (
             <div className="flex justify-end pt-1">
               <button
+                ref={continueBtnRef}
                 type="button"
                 onClick={handleContinue}
                 className="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap shrink-0"

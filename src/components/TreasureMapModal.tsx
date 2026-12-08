@@ -446,7 +446,7 @@ export function TreasureMapModal({
                             : 'Ainda não visitado'
                       }`}
                       aria-pressed={isSelected}
-                      className="group absolute -translate-x-1/2 -translate-y-1/2 focus:outline-none"
+                      className="group absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
                     >
                       <div className="relative flex items-center justify-center">
                         <span

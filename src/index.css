@@ -27,6 +27,17 @@
     font-family: var(--font-display);
     text-wrap: balance;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid #fbbf24 !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px rgba(251, 191, 36, 0.28);
+  }
 }
 
 .tabular-nums {
