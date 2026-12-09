@@ -71,6 +71,7 @@ interface FlightHUDProps {
   onDismissKnowledgeFact: () => void;
   onChangeSleighSpeed: (multiplier: number) => void;
   onDropGift: () => void;
+  onJumpToNextChallenge: () => void;
   onTogglePause: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
@@ -88,6 +89,19 @@ interface FlightHUDProps {
     down?: boolean;
     boost?: boolean;
   }) => void;
+}
+
+export function formatPresentsProgressLabel(delivered: number, required: number): string {
+  if (delivered > required) {
+    return `${delivered} entregues · meta de ${required}`;
+  }
+  return `${delivered} entregues · meta de ${required}`;
+}
+
+export function formatRoundedEnergyDelta(delta: number): string {
+  const rounded = Math.round(delta);
+  const sign = rounded >= 0 ? '+' : '';
+  return `${sign}${rounded}% de energia`;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -112,6 +126,7 @@ export function FlightHUD({
   onDismissKnowledgeFact,
   onChangeSleighSpeed,
   onDropGift,
+  onJumpToNextChallenge,
   onTogglePause,
   onCycleCamera,
   onToggleMute,
@@ -145,7 +160,7 @@ export function FlightHUD({
     const delta = hud.sleighEnergy - prevEnergyRef.current;
     prevEnergyRef.current = hud.sleighEnergy;
     if (delta >= 8) {
-      setEnergyGainFlash(delta);
+      setEnergyGainFlash(Math.round(delta));
       const timer = window.setTimeout(() => setEnergyGainFlash(null), 1500);
       return () => window.clearTimeout(timer);
     }
@@ -389,9 +404,8 @@ export function FlightHUD({
             <div className="flex items-center gap-1.5 tabular-nums whitespace-nowrap">
               <Gift className="w-4 h-4 text-rose-400" />
               <span className="font-mono font-semibold text-white">
-                {hud.presentsDelivered}/{hud.presentsRequired}
+                {formatPresentsProgressLabel(hud.presentsDelivered, hud.presentsRequired)}
               </span>
-              <span className="hidden sm:inline text-slate-400">presentes</span>
             </div>
             <span className="text-slate-600" aria-hidden="true">
               /
@@ -441,7 +455,7 @@ export function FlightHUD({
                 </span>
                 {energyGainFlash !== null && !isDraining && (
                   <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                    +{energyGainFlash}%
+                    {formatRoundedEnergyDelta(energyGainFlash)}
                   </span>
                 )}
               </div>
@@ -631,7 +645,7 @@ export function FlightHUD({
                 <span className="text-slate-500" aria-hidden="true">
                   ·
                 </span>
-                <span className="font-mono text-emerald-400 tabular-nums">+6% energia</span>
+                <span className="font-mono text-emerald-400 tabular-nums">+6% de energia</span>
               </div>
               <div className="mt-0.5 text-sm font-bold text-slate-50 leading-snug">
                 {activeKnowledgeFact.title}
@@ -886,6 +900,16 @@ export function FlightHUD({
             >
               <Gift className="w-3.5 h-3.5" />
               Entregar
+            </button>
+
+            <button
+              type="button"
+              onClick={onJumpToNextChallenge}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/75 text-amber-200 text-xs font-semibold transition-colors whitespace-nowrap"
+              title="Avançar diretamente à próxima atividade disponível na missão"
+            >
+              <Navigation2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              Ir ao próximo desafio
             </button>
 
             <button

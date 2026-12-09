@@ -2,10 +2,14 @@ import { useEffect, useRef } from 'react';
 import { ArrowRight, BarChart3, MailOpen, Paintbrush, RotateCcw, Star, Trophy } from 'lucide-react';
 import type { MissionSummary } from '../types/game';
 import { CityPostcardStreetView } from './CityPostcardStreetView';
+import { formatPresentsProgressLabel } from './FlightHUD';
+
+export type PostcardFocusTarget = 'primary' | 'dashboard' | 'garage';
 
 interface MissionSummaryModalProps {
   summary: MissionSummary;
   hasNextCity: boolean;
+  initialFocusTarget?: PostcardFocusTarget;
   onNextCity: () => void;
   onReplayCity: () => void;
   onOpenGarage: () => void;
@@ -15,6 +19,7 @@ interface MissionSummaryModalProps {
 export function MissionSummaryModal({
   summary,
   hasNextCity,
+  initialFocusTarget = 'primary',
   onNextCity,
   onReplayCity,
   onOpenGarage,
@@ -30,10 +35,23 @@ export function MissionSummaryModal({
     isFinalJourneyComplete,
   } = summary;
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
+  const garageBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dashboardBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    primaryActionRef.current?.focus();
-  }, [city.id]);
+    if (initialFocusTarget === 'dashboard' && dashboardBtnRef.current) {
+      dashboardBtnRef.current.focus();
+    } else if (initialFocusTarget === 'garage' && garageBtnRef.current) {
+      garageBtnRef.current.focus();
+    } else {
+      primaryActionRef.current?.focus();
+    }
+  }, [city.id, initialFocusTarget]);
+
+  const presentsSummaryText = formatPresentsProgressLabel(
+    presentsDelivered,
+    city.requiredDeliveries,
+  );
 
   return (
     <div
@@ -73,7 +91,12 @@ export function MissionSummaryModal({
           <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0">
             <div className="text-right">
               <div className="text-[10px] font-sans text-slate-400">Presentes</div>
-              <div className="text-sm font-bold text-slate-100">{presentsDelivered}</div>
+              <div
+                className="text-sm font-bold text-slate-100"
+                data-testid="postcard-presents-label"
+              >
+                {presentsSummaryText}
+              </div>
             </div>
             <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
             <div className="text-right">
@@ -115,16 +138,20 @@ export function MissionSummaryModal({
                 Voar novamente
               </button>
               <button
+                ref={garageBtnRef}
                 type="button"
                 onClick={onOpenGarage}
+                data-testid="postcard-open-garage-btn"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16233d] hover:bg-[#1e2f52] border border-amber-400/40 text-amber-200 text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 <Paintbrush className="w-3.5 h-3.5" />
                 Oficina
               </button>
               <button
+                ref={dashboardBtnRef}
                 type="button"
                 onClick={onOpenDashboard}
+                data-testid="postcard-open-dashboard-btn"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#131e36] hover:bg-[#1c2b4a] border border-slate-700 text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 <BarChart3 className="w-3.5 h-3.5" />

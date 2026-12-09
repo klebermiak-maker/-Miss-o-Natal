@@ -413,6 +413,79 @@ export class FlightEngine2D implements FlightEngineController {
     return true;
   }
 
+  public jumpToNextChallenge(): boolean {
+    if (this.mode !== 'flight' || this.paused || this.missionFinishedTriggered) return false;
+
+    type Candidate2D =
+      | { kind: 'house'; worldX: number; house: House2D }
+      | { kind: 'portal'; worldX: number; portal: Portal2D };
+
+    const candidates: Candidate2D[] = [];
+    for (const h of this.houses) {
+      if (!h.delivered && h.isChallengeHouse) {
+        candidates.push({ kind: 'house', worldX: h.worldX, house: h });
+      }
+    }
+    for (const p of this.portals) {
+      if (!p.unlocked) {
+        candidates.push({ kind: 'portal', worldX: p.worldX, portal: p });
+      }
+    }
+    if (candidates.length === 0) {
+      for (const h of this.houses) {
+        if (!h.delivered) {
+          candidates.push({ kind: 'house', worldX: h.worldX, house: h });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => a.worldX - b.worldX);
+    const ahead = candidates.find((c) => c.worldX >= this.worldProgressX - 15);
+    const chosen = ahead ?? candidates[0];
+
+    if (!chosen) {
+      this.worldProgressX = this.routeDistance;
+      this.missionFinishedTriggered = true;
+      this.paused = true;
+      festiveAudio.stopFlightAmbience();
+      festiveAudio.playMissionComplete();
+      this.startCelebration();
+      this.emitHud();
+      return true;
+    }
+
+    if (chosen.kind === 'portal') {
+      const portal = chosen.portal;
+      this.worldProgressX = Math.max(0, portal.worldX - 4);
+      this.paused = true;
+      festiveAudio.stopFlightAmbience();
+      this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
+      this.emitHud();
+      return true;
+    }
+
+    const target = chosen.house;
+    this.worldProgressX = target.worldX;
+    festiveAudio.playGiftDrop();
+    target.delivered = true;
+
+    const sleighPos = this.getSleighScreenPos();
+    const colors = ['#dc2626', '#059669', '#2563eb', '#d97706'];
+    this.flyingGifts.push({
+      startX: sleighPos.x,
+      startY: sleighPos.y,
+      targetWorldX: target.worldX,
+      progress: 0,
+      color: colors[this.presentsDelivered % colors.length],
+    });
+
+    this.paused = true;
+    festiveAudio.stopFlightAmbience();
+    this.callbacks.onRequestDeliveryChallenge(target.id, target.label);
+    this.emitHud();
+    return true;
+  }
+
   public queueEnergyDrain(amount: number) {
     if (amount <= 0) return;
     this.pendingEnergyDrain = Math.min(100, this.pendingEnergyDrain + amount);
@@ -835,7 +908,7 @@ export class FlightEngine2D implements FlightEngineController {
       nearbyLandmarkBanner,
       comboCount: this.comboCount,
       paused: this.paused,
-      sleighEnergy: this.sleighEnergy,
+      sleighEnergy: Math.round(this.sleighEnergy),
       isBoosting: this.isBoosting,
       isDrainingEnergy: this.isDrainingEnergy,
       nextHouseCue,
@@ -959,7 +1032,7 @@ export class FlightEngine2D implements FlightEngineController {
         ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(col.fact.symbol, sx, sy + 1);
+        ctx.fillText(this.formatCanvasText(col.fact.symbol), sx, sy + 1);
         ctx.restore();
       }
 
@@ -1021,6 +1094,10 @@ export class FlightEngine2D implements FlightEngineController {
     this.drawSleigh(ctx, sleighPos.x, sleighPos.y);
   }
 
+  private formatCanvasText(text: string): string {
+    return this.currentGrade <= 2 ? text.toLocaleUpperCase('pt-BR') : text;
+  }
+
   private drawHouse(ctx: CanvasRenderingContext2D, house: House2D, sx: number, groundY: number) {
     const hw = house.width;
     const hh = house.height;
@@ -1042,7 +1119,11 @@ export class FlightEngine2D implements FlightEngineController {
       ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = house.isChallengeHouse ? '#fde047' : '#7dd3fc';
-      ctx.fillText(house.isChallengeHouse ? '★ Casa BNCC' : 'Presente', sx, baseY - hh - 32);
+      ctx.fillText(
+        this.formatCanvasText(house.isChallengeHouse ? '★ Casa BNCC' : 'Presente'),
+        sx,
+        baseY - hh - 32,
+      );
       ctx.restore();
     }
 
@@ -1073,7 +1154,7 @@ export class FlightEngine2D implements FlightEngineController {
       ctx.fillStyle = '#10b981';
       ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('✓ Entregue', sx, baseY - hh - 30);
+      ctx.fillText(this.formatCanvasText('✓ Entregue'), sx, baseY - hh - 30);
       ctx.restore();
     }
   }
@@ -1106,7 +1187,11 @@ export class FlightEngine2D implements FlightEngineController {
     ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = portal.unlocked ? '#6ee7b7' : '#fde047';
-    ctx.fillText(portal.unlocked ? '✓ Portal Aberto' : 'Portal BNCC', sx, topY - 22);
+    ctx.fillText(
+      this.formatCanvasText(portal.unlocked ? '✓ Portal Aberto' : 'Portal BNCC'),
+      sx,
+      topY - 22,
+    );
     ctx.restore();
   }
 
@@ -1133,7 +1218,7 @@ export class FlightEngine2D implements FlightEngineController {
     ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fef08a';
-    ctx.fillText(this.currentMission.landmarkName, sx, groundY - 170);
+    ctx.fillText(this.formatCanvasText(this.currentMission.landmarkName), sx, groundY - 170);
     ctx.restore();
   }
 

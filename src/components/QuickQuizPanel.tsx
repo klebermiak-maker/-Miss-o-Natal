@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckCircle2,
   Flame,
+  Globe2,
   Lightbulb,
   RotateCcw,
   Sparkles,
@@ -15,7 +16,13 @@ import {
 import { pickQuestionForGrade, shuffleArray } from '../data/bnccQuestions';
 import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import { festiveAudio } from '../game/audio';
-import { buildQuestionNarrationText } from '../game/tts';
+import {
+  buildAlternativesNarrationText,
+  buildExplanationNarrationText,
+  buildQuestionNarrationText,
+  buildSpellingNarrationText,
+  stopNarration,
+} from '../game/tts';
 import type { BNCCQuestion, GradeLevel, SubjectArea } from '../types/game';
 import { NarrationButton } from './NarrationButton';
 import { QuestionInteraction } from './QuestionInteraction';
@@ -26,6 +33,9 @@ interface QuickQuizPanelProps {
   grade: GradeLevel;
   stars: number;
   initialTopic?: QuickQuizTopic;
+  recordedQuizHits?: number;
+  recordedQuizTotal?: number;
+  recordedQuizAccuracy?: number;
   onRecordAnswer: (payload: {
     question: BNCCQuestion;
     correct: boolean;
@@ -83,11 +93,16 @@ export function QuickQuizPanel({
   grade,
   stars,
   initialTopic = 'misto',
+  recordedQuizHits = 0,
+  recordedQuizTotal = 0,
+  recordedQuizAccuracy = 0,
   onRecordAnswer,
   onAwardRoundBonus,
   onBackToOverview,
 }: QuickQuizPanelProps) {
   const usedIdsRef = useRef<Set<string>>(new Set());
+  const promptRef = useRef<HTMLHeadingElement | null>(null);
+  const nextBtnRef = useRef<HTMLButtonElement | null>(null);
   const [topic, setTopic] = useState<QuickQuizTopic>(initialTopic);
   const [phase, setPhase] = useState<'setup' | 'playing' | 'summary'>('setup');
   const [questions, setQuestions] = useState<BNCCQuestion[]>([]);
@@ -108,6 +123,22 @@ export function QuickQuizPanel({
     setShowHint(false);
   }, [grade]);
 
+  const currentQuestion = questions[currentIndex];
+  const answered = answerStatus !== 'unanswered';
+
+  // Move focus directly to the question prompt when a question opens in Quick Quiz
+  useEffect(() => {
+    if (phase === 'playing' && currentQuestion) {
+      promptRef.current?.focus();
+    }
+  }, [phase, currentQuestion?.id]);
+
+  useEffect(() => {
+    if (answered) {
+      nextBtnRef.current?.focus();
+    }
+  }, [answered]);
+
   const startRound = (chosenTopic: QuickQuizTopic) => {
     const nextQuestions = buildRoundQuestions(grade, chosenTopic, usedIdsRef.current);
     setTopic(chosenTopic);
@@ -121,9 +152,6 @@ export function QuickQuizPanel({
     setLastEarnedStars(0);
     setPhase('playing');
   };
-
-  const currentQuestion = questions[currentIndex];
-  const answered = answerStatus !== 'unanswered';
 
   const handleAttempt = (isCorrect: boolean) => {
     if (answered || !currentQuestion) return;
@@ -147,13 +175,13 @@ export function QuickQuizPanel({
   };
 
   const handleNextQuestion = () => {
+    stopNarration();
     if (currentIndex + 1 < questions.length) {
       setCurrentIndex((prev) => prev + 1);
       setAnswerStatus('unanswered');
       setShowHint(false);
       setLastEarnedStars(0);
     } else {
-      // Check perfect round bonus
       if (correctCount === ROUND_SIZE) {
         setRoundStars((prev) => prev + PERFECT_ROUND_BONUS);
         onAwardRoundBonus(PERFECT_ROUND_BONUS);
@@ -201,20 +229,29 @@ export function QuickQuizPanel({
             <div className="max-w-2xl">
               <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-400">
                 <Zap className="w-4 h-4" />
-                Treino Extra · Fora do Tempo de Missão
+                Treino Extra · Filtrado para o {grade}º Ano
               </div>
               <h3 className="text-xl font-bold text-slate-50 mt-1.5">
                 Quiz Rápido do {grade}º Ano
               </h3>
               <p className="text-sm text-slate-300 mt-1.5 leading-relaxed">
-                Responda a {ROUND_SIZE} perguntas rápidas alinhadas à BNCC sem cronômetro e acumule
-                estrelas extras para personalizar o trenó na Oficina. Acertos em sequência rendem
-                bônus adicionais!
+                Responda a {ROUND_SIZE} perguntas rápidas alinhadas à BNCC do {grade}º Ano sem
+                cronômetro. Os resultados ficam gravados exclusivamente no {grade}º Ano, enquanto as
+                estrelas somam ao saldo global.
               </p>
+              <div className="mt-2 text-xs text-sky-300 font-mono tabular-nums">
+                Histórico do Quiz Rápido no {grade}º Ano:{' '}
+                {recordedQuizTotal > 0
+                  ? `${recordedQuizHits}/${recordedQuizTotal} acertos (${recordedQuizAccuracy}%)`
+                  : '0/0 acertos'}
+              </div>
             </div>
 
-            <div className="rounded-xl bg-[#0e172a] border border-slate-800 px-4 py-3 text-right shrink-0">
-              <div className="text-[11px] text-slate-400">Seu saldo atual</div>
+            <div className="rounded-xl bg-[#0e172a] border border-amber-400/35 px-4 py-3 text-right shrink-0">
+              <div className="text-[11px] text-amber-300 inline-flex items-center gap-1">
+                <Globe2 className="w-3 h-3" aria-hidden="true" />
+                <span>Saldo global (compartilhado)</span>
+              </div>
               <div className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-lg font-bold text-amber-300 tabular-nums">
                 <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
                 {stars}
@@ -230,6 +267,7 @@ export function QuickQuizPanel({
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setTopic(item.id)}
                   className={`text-left rounded-xl p-4 border transition-colors ${
                     isSelected
@@ -257,7 +295,9 @@ export function QuickQuizPanel({
                 por resposta correta · +{STREAK_BONUS_STARS} ★ em sequência (3+) · +{PERFECT_ROUND_BONUS} ★
                 ao gabaritar a rodada.
               </div>
-              <div>As respostas também atualizam suas habilidades da BNCC e medalhas.</div>
+              <div>
+                As respostas atualizam somente as estatísticas e habilidades BNCC do {grade}º Ano.
+              </div>
             </div>
 
             <button
@@ -266,7 +306,7 @@ export function QuickQuizPanel({
               className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors whitespace-nowrap"
             >
               <Zap className="w-4 h-4 fill-slate-950" />
-              Iniciar Quiz Rápido
+              Iniciar Quiz Rápido ({grade}º Ano)
             </button>
           </div>
         </div>
@@ -304,7 +344,7 @@ export function QuickQuizPanel({
 
         <div className="grid grid-cols-3 gap-3 text-left">
           <div className="rounded-xl bg-[#0e172a] border border-slate-800 p-4">
-            <div className="text-xs text-slate-400">Acertos</div>
+            <div className="text-xs text-slate-400">Acertos ({grade}º Ano)</div>
             <div className="text-xl font-bold font-mono text-emerald-400 tabular-nums mt-1">
               {correctCount}/{ROUND_SIZE}
             </div>
@@ -316,7 +356,7 @@ export function QuickQuizPanel({
             </div>
           </div>
           <div className="rounded-xl bg-[#0e172a] border border-slate-800 p-4">
-            <div className="text-xs text-slate-400">Estrelas ganhas</div>
+            <div className="text-xs text-slate-400">Estrelas (Saldo global)</div>
             <div className="text-xl font-bold font-mono text-amber-300 tabular-nums mt-1">
               +{roundStars} ★
             </div>
@@ -356,6 +396,16 @@ export function QuickQuizPanel({
   const isSelectedCorrect = answerStatus === 'correct';
   const progressPct = Math.round(((currentIndex + (answered ? 1 : 0)) / ROUND_SIZE) * 100);
   const formatLabel = FORMAT_LABEL[currentQuestion.format ?? 'multiple_choice'];
+  const promptNarrationText = buildQuestionNarrationText(currentQuestion);
+  const alternativesNarrationText = buildAlternativesNarrationText(currentQuestion);
+  const spellingNarrationText =
+    currentQuestion.subject === 'ortografia_gramatica'
+      ? buildSpellingNarrationText(currentQuestion)
+      : '';
+  const explanationNarrationText = buildExplanationNarrationText(
+    currentQuestion,
+    isSelectedCorrect,
+  );
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
@@ -366,6 +416,10 @@ export function QuickQuizPanel({
             <span>
               Pergunta {currentIndex + 1} de {ROUND_SIZE}
             </span>
+            <span className="text-slate-600" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-amber-300">{grade}º Ano</span>
             <span className="text-slate-600" aria-hidden="true">
               ·
             </span>
@@ -401,18 +455,49 @@ export function QuickQuizPanel({
 
       {/* Question card */}
       <div className="rounded-xl bg-[#131e36] border border-slate-800 p-6 space-y-5">
-        <div>
+        <div className="space-y-3">
           <p className="text-xs text-slate-400">{currentQuestion.bnccSkill}</p>
-          <div className="mt-2 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <h3 className="text-lg md:text-xl font-bold text-slate-50 leading-snug">
-              {currentQuestion.prompt}
-            </h3>
+          <h3
+            ref={promptRef}
+            tabIndex={-1}
+            className="text-lg md:text-xl font-bold text-slate-50 leading-snug rounded-lg focus:outline-2 focus:outline-amber-400 focus:outline-offset-4"
+          >
+            {currentQuestion.prompt}
+          </h3>
+
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Leitura em voz alta em português do Brasil"
+          >
             <NarrationButton
-              text={buildQuestionNarrationText(currentQuestion)}
+              text={promptNarrationText}
               idleLabel="Ouvir enunciado"
-              speakingLabel="Parar áudio"
-              className="self-start"
+              speakingLabel="Parar enunciado"
+              size="sm"
             />
+            <NarrationButton
+              text={alternativesNarrationText}
+              idleLabel="Ouvir alternativas"
+              speakingLabel="Parar alternativas"
+              size="sm"
+            />
+            {currentQuestion.subject === 'ortografia_gramatica' && (
+              <NarrationButton
+                text={spellingNarrationText}
+                idleLabel="Soletrar alternativas"
+                speakingLabel="Parar soletração"
+                size="sm"
+              />
+            )}
+            {answered && (
+              <NarrationButton
+                text={explanationNarrationText}
+                idleLabel="Ouvir explicação"
+                speakingLabel="Parar explicação"
+                size="sm"
+              />
+            )}
           </div>
         </div>
 
@@ -456,16 +541,19 @@ export function QuickQuizPanel({
           </div>
         )}
 
-        {/* Instant feedback & explanation */}
+        {/* Instant feedback & explanation announced to screen readers */}
         {answered && (
           <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
             className={`rounded-xl p-4 border flex flex-wrap items-center justify-between gap-4 ${
               isSelectedCorrect
                 ? 'bg-emerald-950/45 border-emerald-500/40'
                 : 'bg-rose-950/40 border-rose-500/40'
             }`}
           >
-            <div className="space-y-1 flex-1 min-w-[220px]">
+            <div className="space-y-1.5 flex-1 min-w-[220px]">
               <div className="flex items-center gap-2 text-sm font-bold">
                 {isSelectedCorrect ? (
                   <>
@@ -478,16 +566,25 @@ export function QuickQuizPanel({
                 ) : (
                   <>
                     <XCircle className="w-4 h-4 text-rose-400" />
-                    <span className="text-rose-300">Quase lá! Veja a explicação:</span>
+                    <span className="text-rose-300">Resposta incorreta! Veja a explicação:</span>
                   </>
                 )}
               </div>
               <p className="text-xs text-slate-200 leading-relaxed">
                 {currentQuestion.explanation}
               </p>
+              <div className="pt-1">
+                <NarrationButton
+                  text={explanationNarrationText}
+                  idleLabel="Ouvir explicação"
+                  speakingLabel="Parar explicação"
+                  size="sm"
+                />
+              </div>
             </div>
 
             <button
+              ref={nextBtnRef}
               type="button"
               onClick={handleNextQuestion}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors whitespace-nowrap shrink-0"

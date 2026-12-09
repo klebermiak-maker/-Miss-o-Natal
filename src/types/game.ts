@@ -6,10 +6,15 @@ export type CameraMode = 'chase' | 'cinematic' | 'cockpit';
 
 export type EngineRenderMode = '3d' | '2d';
 
+export type GamePlayMode = 'aventura_completa' | 'aula_rapida';
+
+export type DashboardGradeFilter = GradeLevel | 'all' | 'undefined_grade';
+
 export type ActiveScreen =
   | 'start'
   | 'onboarding'
   | 'flight'
+  | 'quick_lesson'
   | 'route_map'
   | 'treasure_map'
   | 'garage'
@@ -164,13 +169,14 @@ export interface AttemptRecord {
   id: string;
   timestamp: number;
   questionId: string;
-  grade: GradeLevel;
+  grade?: GradeLevel;
   subject: SubjectArea;
   bnccCode: string;
   bnccSkill: string;
   cityName: string;
   correct: boolean;
   attemptsUsed: number;
+  gameMode?: GamePlayMode | 'quiz_rapido';
 }
 
 export interface MissionStarRecord {
@@ -184,6 +190,8 @@ export interface MissionStarRecord {
   presentsDelivered: number;
   questionsCorrect: number;
   questionsTotal: number;
+  grade?: GradeLevel;
+  gameMode?: GamePlayMode;
 }
 
 export interface PlayerProgress {

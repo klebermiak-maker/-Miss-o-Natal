@@ -131,19 +131,20 @@ export function QuestionInteraction({
     setClassChecked(false);
   }, [question.id, question.fillBlank, question.matching, question.ordering]);
 
-  // Helper: optional visual illustration above controls
+  // Helper: optional visual illustration above controls with full accessible description
   const promptVisualBlock = question.promptVisual ? (
-    <figure className="rounded-xl bg-[#0a1222] border border-slate-700/80 p-3 flex flex-col items-center gap-1.5">
+    <figure
+      aria-label={`Imagem da questão: ${question.promptVisual.altText}`}
+      className="rounded-xl bg-[#0a1222] border border-slate-700/80 p-3 flex flex-col items-center gap-1.5"
+    >
       <QuestionVisual
         visualId={question.promptVisual.id}
         altText={question.promptVisual.altText}
         className="w-full max-w-[240px] h-28"
       />
-      {question.promptVisual.caption && (
-        <figcaption className="text-xs text-slate-300 text-center">
-          {question.promptVisual.caption}
-        </figcaption>
-      )}
+      <figcaption className="text-xs text-slate-300 text-center">
+        {question.promptVisual.caption ?? question.promptVisual.altText}
+      </figcaption>
     </figure>
   ) : null;
 

@@ -11,7 +11,13 @@ import { getBnccCompetencyGuide } from '../data/bnccHelpGuides';
 import { FORMAT_LABEL } from '../data/bnccQuestionFormats';
 import type { ActiveChallengePayload } from '../types/game';
 import { festiveAudio } from '../game/audio';
-import { buildQuestionNarrationText, stopNarration } from '../game/tts';
+import {
+  buildAlternativesNarrationText,
+  buildExplanationNarrationText,
+  buildQuestionNarrationText,
+  buildSpellingNarrationText,
+  stopNarration,
+} from '../game/tts';
 import { NarrationButton } from './NarrationButton';
 import { QuestionInteraction } from './QuestionInteraction';
 
@@ -34,11 +40,12 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
   const [wrongCount, setWrongCount] = useState(0);
   const [showHelp, setShowHelp] = useState(false);
   const [solved, setSolved] = useState(false);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const promptRef = useRef<HTMLParagraphElement | null>(null);
   const continueBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  // Move focus directly to the question prompt when a challenge opens
   useEffect(() => {
-    dialogRef.current?.focus();
+    promptRef.current?.focus();
   }, [question.id]);
 
   useEffect(() => {
@@ -67,7 +74,16 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
   };
 
   const promptNarrationText = buildQuestionNarrationText(question);
+  const alternativesNarrationText = buildAlternativesNarrationText(question);
+  const spellingNarrationText =
+    question.subject === 'ortografia_gramatica' ? buildSpellingNarrationText(question) : '';
+  const explanationNarrationText = buildExplanationNarrationText(question, true);
   const helpNarrationText = `${bnccGuide.conceptTitle}. ${bnccGuide.conceptExplanation} Dica para esta questão: ${question.hint}`;
+
+  const roundedEnergyLoss = Math.round(
+    Math.min(currentEnergy, wrongCount * ENERGY_PENALTY_PER_ERROR),
+  );
+  const roundedEnergyGain = Math.round(kind === 'portal' ? 20 : 38);
 
   const handleContinue = () => {
     stopNarration();
@@ -83,12 +99,9 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
       role="dialog"
       aria-modal="true"
       aria-labelledby="challenge-modal-title"
+      aria-describedby="challenge-question-prompt"
     >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="w-full max-w-2xl rounded-2xl bg-[#0e172a] border border-slate-700 shadow-2xl overflow-hidden my-auto"
-      >
+      <div className="w-full max-w-2xl rounded-2xl bg-[#0e172a] border border-slate-700 shadow-2xl overflow-hidden my-auto">
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-800 flex items-start justify-between gap-4">
           <div>
@@ -130,16 +143,51 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
 
         {/* Question Body */}
         <div className="p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <p className="text-base md:text-lg font-medium text-slate-100 leading-relaxed">
+          <div className="space-y-3">
+            <p
+              id="challenge-question-prompt"
+              ref={promptRef}
+              tabIndex={-1}
+              className="text-base md:text-lg font-medium text-slate-100 leading-relaxed rounded-lg focus:outline-2 focus:outline-amber-400 focus:outline-offset-4"
+            >
               {question.prompt}
             </p>
-            <NarrationButton
-              text={promptNarrationText}
-              idleLabel="Ouvir enunciado"
-              speakingLabel="Parar áudio"
-              className="self-start"
-            />
+
+            {/* On-demand pt-BR Text-to-Speech controls */}
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="Leitura em voz alta em português do Brasil"
+            >
+              <NarrationButton
+                text={promptNarrationText}
+                idleLabel="Ouvir enunciado"
+                speakingLabel="Parar enunciado"
+                size="sm"
+              />
+              <NarrationButton
+                text={alternativesNarrationText}
+                idleLabel="Ouvir alternativas"
+                speakingLabel="Parar alternativas"
+                size="sm"
+              />
+              {question.subject === 'ortografia_gramatica' && (
+                <NarrationButton
+                  text={spellingNarrationText}
+                  idleLabel="Soletrar alternativas"
+                  speakingLabel="Parar soletração"
+                  size="sm"
+                />
+              )}
+              {solved && (
+                <NarrationButton
+                  text={explanationNarrationText}
+                  idleLabel="Ouvir explicação"
+                  speakingLabel="Parar explicação"
+                  size="sm"
+                />
+              )}
+            </div>
           </div>
 
           {showHelp && !solved && (
@@ -189,24 +237,34 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
             onAttempt={handleAttempt}
           />
 
-          {/* Feedback & Explanation */}
+          {/* Feedback & Explanation announced to screen readers */}
           {wrongCount > 0 && !solved && (
-            <div className="rounded-xl bg-rose-950/45 border border-rose-500/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="rounded-xl bg-rose-950/45 border border-rose-500/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200"
+            >
               <span>
-                Quase lá! Ao errar, o trenó perde energia aos poucos. Leia a dica acima, ajuste sua
-                resposta e tente novamente.
+                Resposta incorreta ({wrongCount}ª tentativa). Leia a dica acima, ajuste sua
+                resposta e tente novamente. Dica: {question.hint}
               </span>
               <span className="inline-flex items-center gap-1 font-mono font-semibold text-rose-300 tabular-nums whitespace-nowrap">
-                <Zap className="w-3.5 h-3.5 text-rose-400" />-
-                {Math.min(currentEnergy, wrongCount * ENERGY_PENALTY_PER_ERROR)}% energia
+                <Zap className="w-3.5 h-3.5 text-rose-400" />-{roundedEnergyLoss}% de energia
               </span>
             </div>
           )}
 
           {solved && (
-            <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-4 space-y-2">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-4 space-y-2.5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-bold text-emerald-300">
+                  Resposta correta!{' '}
                   {kind === 'portal'
                     ? 'Portal Mágico Desbloqueado!'
                     : 'Presente entregue com sucesso!'}
@@ -216,20 +274,24 @@ export function ChallengeModal({ challenge, currentEnergy, onResolve }: Challeng
                     +{wrongCount === 0 ? 45 : 25} estrelas
                   </span>
                   {wrongCount === 0 ? (
-                    <span className="text-sky-300">
-                      +{kind === 'portal' ? 20 : 38}% energia
-                    </span>
+                    <span className="text-sky-300">+{roundedEnergyGain}% de energia</span>
                   ) : (
-                    <span className="text-rose-300">
-                      -{Math.min(currentEnergy, wrongCount * ENERGY_PENALTY_PER_ERROR)}% energia
-                    </span>
+                    <span className="text-rose-300">-{roundedEnergyLoss}% de energia</span>
                   )}
                 </div>
               </div>
               <p className="text-sm text-slate-200 leading-relaxed">{question.explanation}</p>
-              <p className="text-xs text-slate-400 pt-1">
-                Habilidade BNCC ({question.bnccCode}): {question.bnccSkill}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-xs text-slate-400">
+                  Habilidade BNCC ({question.bnccCode}): {question.bnccSkill}
+                </p>
+                <NarrationButton
+                  text={explanationNarrationText}
+                  idleLabel="Ouvir explicação"
+                  speakingLabel="Parar explicação"
+                  size="sm"
+                />
+              </div>
             </div>
           )}
 

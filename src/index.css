@@ -44,6 +44,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Caixa alta (letra bastão) para estudantes do 1º e 2º ano em fase de alfabetização */
+.early-literacy-uppercase,
+.early-literacy-uppercase button,
+.early-literacy-uppercase input,
+.early-literacy-uppercase textarea,
+.early-literacy-uppercase select,
+.early-literacy-uppercase svg text {
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.early-literacy-uppercase input::placeholder,
+.early-literacy-uppercase textarea::placeholder {
+  text-transform: uppercase;
+}
+
+.early-literacy-normal,
+.early-literacy-normal button,
+.early-literacy-normal input,
+.early-literacy-normal textarea,
+.early-literacy-normal select,
+.early-literacy-normal svg text {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.early-literacy-normal input::placeholder,
+.early-literacy-normal textarea::placeholder {
+  text-transform: none;
+}
+
 /* Custom subtle scrollbars for drawers and modals */
 .custom-scroll::-webkit-scrollbar {
   width: 6px;

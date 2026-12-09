@@ -43,12 +43,16 @@ export function OnboardingModal({
     onComplete(grade, { ...avatar, name: cleanName });
   };
 
+  const isUppercaseGrade = grade === 1 || grade === 2;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'onboarding' ? 'Configuração inicial do aluno' : 'Personalizar avatar'}
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/75 overflow-y-auto"
+      className={`fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-[#060b16]/75 overflow-y-auto ${
+        isUppercaseGrade ? 'early-literacy-uppercase' : 'early-literacy-normal'
+      }`}
     >
       <div className="w-full max-w-4xl rounded-2xl bg-[#0e172a] border border-slate-700/80 shadow-2xl overflow-hidden my-auto">
         {/* Top bar */}

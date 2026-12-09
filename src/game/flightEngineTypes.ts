@@ -38,6 +38,7 @@ export interface FlightEngineController {
   setBaseSpeedMultiplier(multiplier: number): void;
   loadMission(city: MissionCity, mode?: 'showcase' | 'flight', grade?: GradeLevel): void;
   triggerGiftDrop(): boolean;
+  jumpToNextChallenge(): boolean;
   queueEnergyDrain(amount: number): void;
   completeDeliveryChallenge(houseId: string, wasCorrect: boolean, wrongAttempts?: number): void;
   unlockPortal(portalId: string, wrongAttempts?: number): void;

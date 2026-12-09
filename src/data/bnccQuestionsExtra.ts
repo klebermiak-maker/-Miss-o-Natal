@@ -784,11 +784,12 @@ export const BNCC_QUESTIONS_EXTRA: BNCCQuestion[] = [
     subject: 'ortografia_gramatica',
     bnccCode: 'EF03LP03',
     bnccSkill: 'Grafar corretamente palavras com dígrafos e encontros consonantais',
-    prompt: 'Qual palavra está escrita corretamente com CH?',
+    prompt:
+      'Observe a figura da chaminé e escolha a grafia correta dessa palavra entre as alternativas escritas:',
     options: ['CHAMINÉ', 'XAMINÉ', 'SHAMINÉ', 'CAMINÉ'],
     correctIndex: 0,
-    hint: 'É por onde Papai Noel entra nas histórias: CHA-MI-NÉ.',
-    explanation: 'CHAMINÉ escreve-se com CH.',
+    hint: 'É por onde Papai Noel entra nas histórias: CHA-MI-NÉ, começando com CH.',
+    explanation: 'A grafia correta é CHAMINÉ, escrita com o dígrafo CH no início e acento agudo no E final.',
   },
   {
     id: 'g3_og_ex4',

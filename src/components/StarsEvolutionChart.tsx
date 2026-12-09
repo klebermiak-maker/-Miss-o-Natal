@@ -1,10 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Compass, Star, TrendingUp } from 'lucide-react';
 import { MATO_GROSSO_MISSIONS } from '../data/missions';
-import type { MissionStarRecord, PlayerProgress } from '../types/game';
+import type {
+  DashboardGradeFilter,
+  GradeLevel,
+  MissionStarRecord,
+  PlayerProgress,
+} from '../types/game';
 
 interface StarsEvolutionChartProps {
   progress: PlayerProgress;
+  gradeFilter?: DashboardGradeFilter;
   onStartFlight?: () => void;
 }
 
@@ -18,25 +24,57 @@ interface ChartPoint {
   presentsDelivered?: number;
   questionsCorrect?: number;
   questionsTotal?: number;
+  gradeLabel?: string;
+  modeLabel?: string;
   isBaseline?: boolean;
+}
+
+export function normalizeRecordedGrade(grade: unknown): GradeLevel | null {
+  if (grade === 1 || grade === 2 || grade === 3 || grade === 4 || grade === 5) {
+    return grade;
+  }
+  return null;
+}
+
+export function formatRecordedGradeLabel(grade: unknown): string {
+  const norm = normalizeRecordedGrade(grade);
+  return norm ? `${norm}º Ano` : 'Série indefinida';
+}
+
+export function formatGameModeLabel(mode?: string): string {
+  if (mode === 'aula_rapida') return 'Aula rápida';
+  if (mode === 'quiz_rapido') return 'Quiz Rápido';
+  return 'Aventura completa';
 }
 
 function getShortCityName(cityName: string): string {
   if (cityName.startsWith('Sorriso')) return 'Sorriso';
   if (cityName.startsWith('Nobres')) return 'Nobres';
   if (cityName.startsWith('Chapada')) return 'Chapada';
+  if (cityName.startsWith('Aula Rápida') || cityName.startsWith('Aula rápida')) return 'Aula rápida';
   return cityName;
 }
 
-export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionChartProps) {
+export function StarsEvolutionChart({
+  progress,
+  gradeFilter = 'all',
+  onStartFlight,
+}: StarsEvolutionChartProps) {
   const [metricMode, setMetricMode] = useState<'cumulative' | 'per_mission'>('cumulative');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
-  // Build chronological mission points from recorded history, or backfill gracefully from completed cities
+  // Build chronological mission points from recorded history filtered by selected school grade
   const missionPoints = useMemo<ChartPoint[]>(() => {
-    const history: MissionStarRecord[] = Array.isArray(progress.missionHistory)
+    const rawHistory: MissionStarRecord[] = Array.isArray(progress.missionHistory)
       ? progress.missionHistory
       : [];
+
+    const history = rawHistory.filter((rec) => {
+      if (gradeFilter === 'all') return true;
+      const g = normalizeRecordedGrade(rec.grade);
+      if (gradeFilter === 'undefined_grade') return g === null;
+      return g === gradeFilter;
+    });
 
     if (history.length > 0) {
       const startBaseline = Math.max(
@@ -56,23 +94,27 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
       ];
 
       history.forEach((rec, idx) => {
+        const gradeLabel = formatRecordedGradeLabel(rec.grade);
+        const modeLabel = formatGameModeLabel(rec.gameMode);
         pts.push({
           key: rec.id,
           shortLabel: getShortCityName(rec.cityName),
           fullLabel: rec.cityName,
-          stepSubtitle: `Missão ${String(idx + 1).padStart(2, '0')} concluída`,
+          stepSubtitle: `Partida ${String(idx + 1).padStart(2, '0')} · ${modeLabel} · ${gradeLabel}`,
           cumulativeStars: rec.cumulativeStars,
           missionStars: rec.starsEarnedInMission,
           presentsDelivered: rec.presentsDelivered,
           questionsCorrect: rec.questionsCorrect,
           questionsTotal: rec.questionsTotal,
+          gradeLabel,
+          modeLabel,
         });
       });
       return pts;
     }
 
-    // Backfill for saves that completed cities before missionHistory tracking was introduced
-    if (progress.completedCityIds.length > 0) {
+    // Backfill only in 'Visão geral' when legacy saves have completedCityIds but no missionHistory
+    if (gradeFilter === 'all' && rawHistory.length === 0 && progress.completedCityIds.length > 0) {
       const completedMissions = MATO_GROSSO_MISSIONS.filter((m) =>
         progress.completedCityIds.includes(m.id),
       );
@@ -105,10 +147,12 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
           key: `backfill-${city.id}`,
           shortLabel: getShortCityName(city.name),
           fullLabel: city.name,
-          stepSubtitle: `Missão ${String(idx + 1).padStart(2, '0')} concluída`,
+          stepSubtitle: `Missão ${String(idx + 1).padStart(2, '0')} concluída · Série indefinida`,
           cumulativeStars: running,
           missionStars: earned,
           presentsDelivered: city.requiredDeliveries,
+          gradeLabel: 'Série indefinida',
+          modeLabel: 'Aventura completa',
         });
       });
 
@@ -116,7 +160,7 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
     }
 
     return [];
-  }, [progress.missionHistory, progress.completedCityIds, progress.totalStarsEarned]);
+  }, [progress.missionHistory, progress.completedCityIds, progress.totalStarsEarned, gradeFilter]);
 
   const completedMissionCount = Math.max(0, missionPoints.length - 1);
   const displayPoints =
@@ -144,7 +188,6 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
     metricMode === 'cumulative' ? p.cumulativeStars : p.missionStars,
   );
   const rawMax = Math.max(...values, 100);
-  // Nice rounded upper axis bound
   const stepUnit = rawMax <= 200 ? 50 : rawMax <= 600 ? 150 : rawMax <= 1200 ? 300 : 500;
   const yMax = Math.ceil((rawMax * 1.12) / stepUnit) * stepUnit;
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => Math.round(yMax * ratio));
@@ -169,6 +212,13 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
       ? `${linePath} L ${lineCoords[lineCoords.length - 1].x.toFixed(1)} ${(PAD_TOP + plotH).toFixed(1)} L ${lineCoords[0].x.toFixed(1)} ${(PAD_TOP + plotH).toFixed(1)} Z`
       : '';
 
+  const filterBadgeLabel =
+    gradeFilter === 'all'
+      ? 'Visão geral (todas as séries)'
+      : gradeFilter === 'undefined_grade'
+        ? 'Série indefinida'
+        : `${gradeFilter}º Ano`;
+
   return (
     <section
       aria-labelledby="stars-evolution-heading"
@@ -180,23 +230,25 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-amber-400 shrink-0" />
             <h3 id="stars-evolution-heading" className="text-base font-bold text-slate-50">
-              Evolução de Estrelas Natalinas
+              Evolução de Estrelas nas Missões ({filterBadgeLabel})
             </h3>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
             <span className="font-mono tabular-nums text-slate-300">
               {completedMissionCount}{' '}
-              {completedMissionCount === 1 ? 'missão concluída' : 'missões concluídas'}
+              {completedMissionCount === 1
+                ? 'missão registrada neste filtro'
+                : 'missões registradas neste filtro'}
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums text-amber-300">
-              Total acumulado: {progress.totalStarsEarned} ★
+              Saldo global acumulado: {progress.totalStarsEarned} ★
             </span>
             {lastCompletedPoint && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-emerald-400">
-                  Última missão: +{lastCompletedPoint.missionStars} ★
+                  Última partida: +{lastCompletedPoint.missionStars} ★
                 </span>
               </>
             )}
@@ -238,14 +290,14 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
         )}
       </div>
 
-      {/* Empty State when no mission has been completed yet */}
+      {/* Empty State when no mission has been completed yet for this grade filter */}
       {completedMissionCount === 0 ? (
         <div className="rounded-xl bg-[#0e172a] border border-slate-800/90 p-5">
           <svg
             viewBox={`0 0 ${W} 150`}
             className="w-full h-32 block"
             role="img"
-            aria-label="Prévia da linha de evolução de Estrelas Natalinas aguardando a primeira missão concluída"
+            aria-label="Prévia da linha de evolução de Estrelas Natalinas aguardando missão concluída nesta série"
           >
             {[24, 62, 100].map((gy) => (
               <line
@@ -296,9 +348,9 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
 
           <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-300 leading-relaxed max-w-xl">
-              Conclua sua primeira missão de voo em <strong className="text-slate-100">Itaúba</strong>{' '}
-              para acompanhar neste gráfico o crescimento das suas Estrelas Natalinas a cada cidade
-              de Mato Grosso.
+              Nenhuma missão concluída registrada para{' '}
+              <strong className="text-slate-100">{filterBadgeLabel}</strong>. Conclua uma etapa de
+              voo ou Aula Rápida nesta série para acompanhar a evolução de estrelas.
             </p>
             {onStartFlight && (
               <button
@@ -307,7 +359,7 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors whitespace-nowrap shrink-0"
               >
                 <Compass className="w-3.5 h-3.5" />
-                Voltar ao Voo
+                Voltar
               </button>
             )}
           </div>
@@ -390,7 +442,6 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
               {/* Interactive Data Points & X-Axis Labels */}
               {lineCoords.map((pt, idx) => {
                 const isActive = idx === activeIdx;
-                // Avoid crowding x labels when many replays exist
                 const showLabel =
                   lineCoords.length <= 8 ||
                   idx === 0 ||
@@ -415,10 +466,8 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                     }}
                     className="cursor-pointer"
                   >
-                    {/* Generous invisible hit area for effortless touch & pointer selection */}
                     <circle cx={pt.x} cy={pt.y} r="18" fill="transparent" />
 
-                    {/* Active outer ring */}
                     {isActive && (
                       <circle
                         cx={pt.x}
@@ -430,7 +479,6 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                       />
                     )}
 
-                    {/* Node dot */}
                     <circle
                       cx={pt.x}
                       cy={pt.y}
@@ -440,7 +488,6 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                       strokeWidth="2"
                     />
 
-                    {/* Value callout directly above active node */}
                     {isActive && (
                       <text
                         x={pt.x}
@@ -455,7 +502,6 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
                       </text>
                     )}
 
-                    {/* X-Axis City Label */}
                     {showLabel && (
                       <text
                         x={pt.x}
@@ -474,7 +520,7 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
             </svg>
           </div>
 
-          {/* Selected Mission Detail Strip (always readable, keyboard & touch accessible) */}
+          {/* Selected Mission Detail Strip */}
           {activePoint && (
             <div className="pt-3 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 min-w-0">
@@ -491,17 +537,18 @@ export function StarsEvolutionChart({ progress, onStartFlight }: StarsEvolutionC
               <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
                 {!activePoint.isBaseline && (
                   <span className="text-emerald-400 font-semibold">
-                    +{activePoint.missionStars} ★ na missão
+                    +{activePoint.missionStars} ★ na partida
                   </span>
                 )}
                 <span className="text-amber-300 font-semibold">
-                  {activePoint.cumulativeStars} ★ acumuladas
+                  {activePoint.cumulativeStars} ★ acumuladas (global)
                 </span>
-                {typeof activePoint.presentsDelivered === 'number' && (
-                  <span className="text-slate-300">
-                    {activePoint.presentsDelivered} presentes
-                  </span>
-                )}
+                {typeof activePoint.presentsDelivered === 'number' &&
+                  activePoint.presentsDelivered > 0 && (
+                    <span className="text-slate-300">
+                      {activePoint.presentsDelivered} presentes
+                    </span>
+                  )}
                 {typeof activePoint.questionsTotal === 'number' &&
                   activePoint.questionsTotal > 0 && (
                     <span className="text-sky-300">

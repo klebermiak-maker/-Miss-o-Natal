@@ -929,11 +929,13 @@ const BASE_BNCC_QUESTIONS: BNCCQuestion[] = [
     subject: 'ortografia_gramatica',
     bnccCode: 'EF03LP01',
     bnccSkill: 'Ler e escrever palavras com correspondências regulares contextuais entre grafemas e fonemas',
-    prompt: 'Qual alternativa apresenta a grafia correta da palavra com som de J?',
+    contextCity: 'Itaúba',
+    prompt: 'Complete a frase: Desejamos uma boa ___!',
     options: ['VIAGEM', 'VIAJEM', 'VIAGI', 'VEAGEM'],
     correctIndex: 0,
-    hint: 'Substantivos terminados em -AGEM são escritos com G.',
-    explanation: 'O substantivo "viagem" (ex.: uma boa viagem) escreve-se com G.',
+    hint: 'Na expressão "uma boa viagem", a palavra é um substantivo (dá nome ao passeio) e escreve-se com G.',
+    explanation:
+      'A resposta correta é VIAGEM (com G). Nesse contexto ("uma boa viagem"), a palavra é um substantivo. A forma "viajem" (com J) é forma do verbo viajar.',
   },
   {
     id: 'g3_og_6',
@@ -1379,5 +1381,30 @@ export function pickQuestionForGrade(
 
   return shuffleQuestionOptions(selected);
 }
+
+/**
+ * Selects an Orthography & Grammar portal question for a given city.
+ * For Itaúba's portal, prioritizes the revised "Complete a frase: Desejamos uma boa ___!" (VIAGEM) question.
+ */
+export function pickPortalQuestionForCity(
+  grade: GradeLevel,
+  cityId: string,
+  recentlyUsedIds: Set<string>,
+): BNCCQuestion {
+  if (cityId === 'itauba' && !recentlyUsedIds.has('g3_og_5')) {
+    const itaubaPortalQ = BNCC_QUESTIONS.find((q) => q.id === 'g3_og_5');
+    if (itaubaPortalQ) {
+      recentlyUsedIds.add(itaubaPortalQ.id);
+      persistentSeenIds.add(itaubaPortalQ.id);
+      savePersistentSeenIds(persistentSeenIds);
+      return shuffleQuestionOptions({
+        ...itaubaPortalQ,
+        grade,
+      });
+    }
+  }
+  return pickQuestionForGrade(grade, 'ortografia_gramatica', recentlyUsedIds);
+}
+
 
 

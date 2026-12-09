@@ -880,35 +880,14 @@ export const QUESTION_FORMAT_ADAPTATIONS: Record<string, Partial<BNCCQuestion>> 
     },
   },
   g3_og_ex3: {
-    format: 'image_choice',
-    prompt: 'Selecione a figura cujo nome é escrito corretamente com CH ("CHAMINÉ"):',
-    imageChoice: {
-      options: [
-        {
-          id: 'img_cham',
-          visualId: 'vocab_chamine',
-          altText: 'Ilustração de uma chaminé de tijolos vermelhos saindo de um telhado com fumaça',
-          isCorrect: true,
-        },
-        {
-          id: 'img_est2',
-          visualId: 'vocab_estrela',
-          altText: 'Ilustração de uma estrela dourada',
-          isCorrect: false,
-        },
-        {
-          id: 'img_tre2',
-          visualId: 'vocab_treno',
-          altText: 'Ilustração de um trenó natalino vermelho',
-          isCorrect: false,
-        },
-        {
-          id: 'img_sin2',
-          visualId: 'vocab_sino',
-          altText: 'Ilustração de um sino dourado',
-          isCorrect: false,
-        },
-      ],
+    format: 'multiple_choice',
+    prompt:
+      'Observe a figura da chaminé e escolha a grafia correta dessa palavra entre as alternativas escritas:',
+    promptVisual: {
+      id: 'vocab_chamine',
+      altText:
+        'Ilustração de uma chaminé de tijolos vermelhos saindo de um telhado com fumaça branca',
+      caption: 'Figura: elemento do telhado por onde sai a fumaça',
     },
   },
   g3_og_ex5: {

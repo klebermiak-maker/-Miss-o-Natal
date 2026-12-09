@@ -3,8 +3,9 @@ import { AchievementToast } from './components/AchievementToast';
 import { ChallengeModal } from './components/ChallengeModal';
 import { EducationalDashboard } from './components/EducationalDashboard';
 import { FlightHUD } from './components/FlightHUD';
-import { MissionSummaryModal } from './components/MissionSummaryModal';
+import { MissionSummaryModal, type PostcardFocusTarget } from './components/MissionSummaryModal';
 import { OnboardingModal } from './components/OnboardingModal';
+import { QuickLessonModal } from './components/QuickLessonModal';
 import { RouteMapModal } from './components/RouteMapModal';
 import { SleighGarageModal } from './components/SleighGarageModal';
 import { StartScreen } from './components/StartScreen';
@@ -13,7 +14,11 @@ import {
   findNewlyUnlockedAchievements,
   type AchievementDefinition,
 } from './data/achievements';
-import { pickQuestionForGrade, shuffleArray } from './data/bnccQuestions';
+import {
+  pickPortalQuestionForCity,
+  pickQuestionForGrade,
+  shuffleArray,
+} from './data/bnccQuestions';
 import { DEFAULT_PROGRESS } from './data/customization';
 import { getTodayDateKey } from './data/dailyTips';
 import { buildBR163DistanceQuestion } from './data/distanceQuestions';
@@ -41,6 +46,7 @@ import type {
   CameraMode,
   EngineRenderMode,
   FlightHUDState,
+  GamePlayMode,
   GradeLevel,
   KnowledgeCollectibleFact,
   MissionCity,
@@ -157,6 +163,8 @@ export default function App() {
 
   const [activeChallenge, setActiveChallenge] = useState<ActiveChallengePayload | null>(null);
   const [missionSummary, setMissionSummary] = useState<MissionSummary | null>(null);
+  const [postcardFocusTarget, setPostcardFocusTarget] = useState<PostcardFocusTarget>('primary');
+  const [overlayOriginScreen, setOverlayOriginScreen] = useState<ActiveScreen>('start');
   const [achievementQueue, setAchievementQueue] = useState<AchievementDefinition[]>([]);
   const [activeKnowledgeFact, setActiveKnowledgeFact] = useState<KnowledgeCollectibleFact | null>(
     null,
@@ -323,9 +331,9 @@ export default function App() {
         },
         onRequestPortalChallenge: (portalId, portalLabel) => {
           setActiveKnowledgeFact(null);
-          const question = pickQuestionForGrade(
+          const question = pickPortalQuestionForCity(
             progressRef.current.grade,
-            'ortografia_gramatica',
+            activeCityRef.current.id,
             usedQuestionsRef.current,
           );
           usedQuestionsRef.current.add(question.id);
@@ -368,6 +376,8 @@ export default function App() {
               presentsDelivered,
               questionsCorrect: qCorrect,
               questionsTotal: qTotal,
+              grade: prev.grade,
+              gameMode: 'aventura_completa',
             };
             const nextHistory = [...(prev.missionHistory || []), historyEntry].slice(-30);
             return {
@@ -381,6 +391,7 @@ export default function App() {
             };
           });
 
+          setPostcardFocusTarget('primary');
           setMissionSummary({
             city,
             presentsDelivered,
@@ -552,6 +563,7 @@ export default function App() {
         starsEarnedDuringFlight: 0,
       };
       setMissionSummary(null);
+      setPostcardFocusTarget('primary');
       setActiveChallenge(null);
       setActiveKnowledgeFact(null);
       setProgress((prev) => {
@@ -568,8 +580,25 @@ export default function App() {
     [enterFullscreen],
   );
 
+  const openOverlayScreen = useCallback(
+    (target: 'dashboard' | 'garage', postcardTarget?: PostcardFocusTarget) => {
+      if (activeScreenRef.current !== 'dashboard' && activeScreenRef.current !== 'garage') {
+        setOverlayOriginScreen(activeScreenRef.current);
+      }
+      if (postcardTarget) {
+        setPostcardFocusTarget(postcardTarget);
+      }
+      setActiveScreen(target);
+    },
+    [],
+  );
+
+  const closeOverlayScreen = useCallback(() => {
+    setActiveScreen(overlayOriginScreen);
+  }, [overlayOriginScreen]);
+
   const handleStartFromTitle = useCallback(
-    (grade: GradeLevel, studentName: string) => {
+    (grade: GradeLevel, studentName: string, mode: GamePlayMode = 'aventura_completa') => {
       const nextCity =
         MATO_GROSSO_MISSIONS[
           Math.min(progressRef.current.unlockedCityIndex, MATO_GROSSO_MISSIONS.length - 1)
@@ -592,7 +621,13 @@ export default function App() {
           name: studentName.trim() || progressRef.current.avatar.name || 'Ajudante',
         },
       };
-      startMission(nextCity);
+      if (mode === 'aula_rapida') {
+        setMissionSummary(null);
+        setActiveChallenge(null);
+        setActiveScreen('quick_lesson');
+      } else {
+        startMission(nextCity);
+      }
     },
     [startMission],
   );
@@ -638,6 +673,7 @@ export default function App() {
         cityName: activeCityRef.current.name,
         correct: correctOnFirstTry,
         attemptsUsed,
+        gameMode: 'aventura_completa',
       };
 
       setProgress((prev) => {
@@ -780,6 +816,7 @@ export default function App() {
         cityName: 'Quiz Rápido',
         correct,
         attemptsUsed: 1,
+        gameMode: 'quiz_rapido',
       };
 
       setProgress((prev) => {
@@ -791,6 +828,77 @@ export default function App() {
           currentStreak: nextStreak,
           bestStreak: Math.max(prev.bestStreak, nextStreak),
           attempts: [record, ...prev.attempts].slice(0, 120),
+        };
+      });
+    },
+    [],
+  );
+
+  const handleQuickLessonStopAttempt = useCallback(
+    ({
+      city,
+      question,
+      correct,
+      starsEarned,
+      isFinalStop,
+      totalHits,
+      totalStops,
+      totalStarsEarned,
+    }: {
+      city: MissionCity;
+      question: BNCCQuestion;
+      correct: boolean;
+      starsEarned: number;
+      isFinalStop: boolean;
+      totalHits: number;
+      totalStops: number;
+      totalStarsEarned: number;
+    }) => {
+      const record: AttemptRecord = {
+        id: `ql_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        questionId: question.id,
+        grade: question.grade,
+        subject: question.subject,
+        bnccCode: question.bnccCode,
+        bnccSkill: question.bnccSkill,
+        cityName: city.name,
+        correct,
+        attemptsUsed: 1,
+        gameMode: 'aula_rapida',
+      };
+
+      setProgress((prev) => {
+        const nextStreak = correct ? prev.currentStreak + 1 : 0;
+        const nextTotalStars = prev.totalStarsEarned + starsEarned;
+        const visited = Array.from(new Set([...(prev.visitedCityIds || ['itauba']), city.id]));
+        let nextHistory = prev.missionHistory || [];
+        if (isFinalStop) {
+          const historyEntry: MissionStarRecord = {
+            id: `ql_run_${Date.now()}`,
+            cityId: city.id,
+            cityName: 'Rota Itaúba–Cuiabá (Aula rápida)',
+            cityIndex: city.index,
+            timestamp: Date.now(),
+            starsEarnedInMission: totalStarsEarned,
+            cumulativeStars: nextTotalStars,
+            presentsDelivered: totalHits,
+            questionsCorrect: totalHits,
+            questionsTotal: totalStops,
+            grade: prev.grade,
+            gameMode: 'aula_rapida',
+          };
+          nextHistory = [...nextHistory, historyEntry].slice(-30);
+        }
+        return {
+          ...prev,
+          stars: prev.stars + starsEarned,
+          totalStarsEarned: nextTotalStars,
+          currentStreak: nextStreak,
+          bestStreak: Math.max(prev.bestStreak, nextStreak),
+          visitedCityIds: visited,
+          attempts: [record, ...prev.attempts].slice(0, 120),
+          missionHistory: nextHistory,
         };
       });
     },
@@ -820,10 +928,18 @@ export default function App() {
     });
   }, []);
 
+  const isEarlyLiteracyGrade = progress.grade === 1 || progress.grade === 2;
+
   return (
     <MatoGrossoMapsProvider quotaExceeded={gmpQuotaExceeded}>
       <RouteDataRefSync routeDataRef={routeDataRef} />
-      <div ref={appContainerRef} className="relative w-screen h-screen overflow-hidden bg-[#0c1322]">
+      <div
+        ref={appContainerRef}
+        data-uppercase-mode={isEarlyLiteracyGrade ? 'true' : 'false'}
+        className={`relative w-screen h-screen overflow-hidden bg-[#0c1322] ${
+          isEarlyLiteracyGrade ? 'early-literacy-uppercase' : ''
+        }`}
+      >
         {/* Mandatory Case A Demo Key Quota Defense Warning Banner */}
         {gmpQuotaExceeded && !gmpQuotaDismissed && (
           <div
@@ -874,10 +990,24 @@ export default function App() {
           fallbackReason={fallbackReason}
           claimedDailyTipToday={claimedDailyTipToday}
           onClaimDailyTipBonus={handleClaimDailyTipBonus}
+          onChangeGrade={handleChangeGrade}
           onStart={handleStartFromTitle}
           onOpenAvatar={() => setActiveScreen('avatar')}
           onOpenRouteMap={() => setActiveScreen('route_map')}
-          onOpenDashboard={() => setActiveScreen('dashboard')}
+          onOpenDashboard={() => openOverlayScreen('dashboard')}
+        />
+      )}
+
+      {/* Modo Aula Rápida (6 paradas: Itaúba a Cuiabá) */}
+      {activeScreen === 'quick_lesson' && (
+        <QuickLessonModal
+          grade={progress.grade}
+          studentName={progress.avatar.name}
+          progress={progress}
+          onRecordStopAttempt={handleQuickLessonStopAttempt}
+          onOpenDashboard={() => openOverlayScreen('dashboard')}
+          onRestartQuickLesson={() => {}}
+          onBackToStart={() => setActiveScreen('start')}
         />
       )}
 
@@ -907,6 +1037,9 @@ export default function App() {
           }}
           onChangeSleighSpeed={handleChangeSleighSpeed}
           onDropGift={() => engineRef.current?.triggerGiftDrop()}
+          onJumpToNextChallenge={() => {
+            engineRef.current?.jumpToNextChallenge();
+          }}
           onTogglePause={handleTogglePause}
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}
@@ -914,9 +1047,9 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
           onOpenMap={() => setActiveScreen('route_map')}
           onOpenTreasureMap={() => setActiveScreen('treasure_map')}
-          onOpenGarage={() => setActiveScreen('garage')}
+          onOpenGarage={() => openOverlayScreen('garage')}
           onOpenAvatar={() => setActiveScreen('avatar')}
-          onOpenDashboard={() => setActiveScreen('dashboard')}
+          onOpenDashboard={() => openOverlayScreen('dashboard')}
           onVirtualInput={(patch) => engineRef.current?.setVirtualInput(patch)}
         />
       )}
@@ -981,7 +1114,7 @@ export default function App() {
           sleigh={progress.sleigh}
           unlockedIds={progress.unlockedSleighItems}
           onUnlockOrEquip={handleUnlockOrEquipSleigh}
-          onClose={() => setActiveScreen('flight')}
+          onClose={closeOverlayScreen}
         />
       )}
 
@@ -992,7 +1125,7 @@ export default function App() {
           onChangeGrade={handleChangeGrade}
           onQuickQuizAnswer={handleQuickQuizAnswer}
           onQuickQuizRoundBonus={handleQuickQuizRoundBonus}
-          onClose={() => setActiveScreen(progress.onboarded ? 'flight' : 'start')}
+          onClose={closeOverlayScreen}
         />
       )}
 
@@ -1006,23 +1139,22 @@ export default function App() {
         />
       )}
 
-      {/* Mission Complete & Journey Complete Celebration Modal */}
-      {missionSummary && (
+      {/* Mission Complete & Journey Complete Celebration Modal (preserved while viewing Dashboard/Oficina) */}
+      {missionSummary && activeScreen === 'flight' && (
         <MissionSummaryModal
           summary={missionSummary}
           hasNextCity={missionSummary.city.index < MATO_GROSSO_MISSIONS.length - 1}
+          initialFocusTarget={postcardFocusTarget}
           onNextCity={() => {
             const nextCity = MATO_GROSSO_MISSIONS[missionSummary.city.index + 1];
             if (nextCity) startMission(nextCity);
           }}
           onReplayCity={() => startMission(missionSummary.city)}
           onOpenGarage={() => {
-            setMissionSummary(null);
-            setActiveScreen('garage');
+            openOverlayScreen('garage', 'garage');
           }}
           onOpenDashboard={() => {
-            setMissionSummary(null);
-            setActiveScreen('dashboard');
+            openOverlayScreen('dashboard', 'dashboard');
           }}
         />
       )}
@@ -1032,7 +1164,7 @@ export default function App() {
           achievement={achievementQueue[0]}
           onViewDashboard={() => {
             setAchievementQueue((prev) => prev.slice(1));
-            setActiveScreen('dashboard');
+            openOverlayScreen('dashboard');
           }}
           onDismiss={() => setAchievementQueue((prev) => prev.slice(1))}
         />

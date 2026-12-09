@@ -1212,6 +1212,105 @@ export class FlightEngine implements FlightEngineController {
     return true;
   }
 
+  /**
+   * Advances the sleigh directly to the next available challenge/activity in the mission
+   * (undelivered challenge house or locked portal) with the exact same question, grading, and reward.
+   */
+  public jumpToNextChallenge(): boolean {
+    if (this.mode !== 'flight' || this.paused || this.missionFinishedTriggered) return false;
+
+    // Bypass the 4-minute passive timer when the student explicitly requests the next challenge
+    this.nextQuestionAllowedAt = 0;
+
+    type CandidateActivity =
+      | { kind: 'house'; routeZ: number; house: HouseEntity }
+      | { kind: 'portal'; routeZ: number; portal: PortalEntity };
+
+    const candidates: CandidateActivity[] = [];
+
+    for (const h of this.houses) {
+      if (!h.delivered && h.isChallengeHouse) {
+        candidates.push({ kind: 'house', routeZ: h.position.z, house: h });
+      }
+    }
+    for (const p of this.portals) {
+      if (!p.unlocked) {
+        candidates.push({ kind: 'portal', routeZ: p.zPosition, portal: p });
+      }
+    }
+
+    // If all challenge-flagged houses and portals were already completed, allow jumping to any remaining undelivered house
+    if (candidates.length === 0) {
+      for (const h of this.houses) {
+        if (!h.delivered) {
+          candidates.push({ kind: 'house', routeZ: h.position.z, house: h });
+        }
+      }
+    }
+
+    // Sort along route direction (from Z=0 toward negative landmarkZ, so descending Z)
+    candidates.sort((a, b) => b.routeZ - a.routeZ);
+
+    // Prefer next activity ahead of current Z (or first remaining if any were passed)
+    const ahead = candidates.find((c) => c.routeZ <= this.sleighPos.z + 6);
+    const chosen = ahead ?? candidates[0];
+
+    if (!chosen) {
+      // All activities in this mission are complete — advance to landmark arrival
+      this.sleighPos.set(0, 11.5, this.landmarkZ + 12);
+      this.targetX = 0;
+      this.targetY = 11.5;
+      this.sleighRig?.group.position.copy(this.sleighPos);
+      this.missionFinishedTriggered = true;
+      this.paused = true;
+      festiveAudio.stopFlightAmbience();
+      festiveAudio.playMissionComplete();
+      this.startCelebration();
+      this.emitHud();
+      return true;
+    }
+
+    if (chosen.kind === 'portal') {
+      const portal = chosen.portal;
+      this.sleighPos.set(0, 11.5, portal.zPosition + 1.5);
+      this.targetX = 0;
+      this.targetY = 11.5;
+      this.sleighRig?.group.position.copy(this.sleighPos);
+      this.paused = true;
+      festiveAudio.stopFlightAmbience();
+      this.callbacks.onRequestPortalChallenge(portal.id, portal.label);
+      this.emitHud();
+      return true;
+    }
+
+    const targetHouse = chosen.house;
+    this.sleighPos.set(targetHouse.position.x, 10.5, targetHouse.position.z + 4);
+    this.targetX = targetHouse.position.x;
+    this.targetY = 10.5;
+    this.sleighRig?.group.position.copy(this.sleighPos);
+
+    festiveAudio.playGiftDrop();
+    const colors = [0xdc2626, 0x059669, 0x2563eb, 0xd97706];
+    const parcel = createGiftParcel(colors[this.presentsDelivered % colors.length], 0xfacc15, 0.95);
+    parcel.position.copy(this.sleighPos);
+    this.scene.add(parcel);
+
+    this.flyingGifts.push({
+      mesh: parcel,
+      start: this.sleighPos.clone(),
+      target: new THREE.Vector3(targetHouse.position.x, 5.8, targetHouse.position.z),
+      progress: 0,
+      house: targetHouse,
+    });
+
+    this.markHouseDeliveredVisual(targetHouse);
+    this.paused = true;
+    festiveAudio.stopFlightAmbience();
+    this.callbacks.onRequestDeliveryChallenge(targetHouse.id, targetHouse.label);
+    this.emitHud();
+    return true;
+  }
+
   private getQuestionCooldownSec(): number {
     return Math.max(0, Math.ceil((this.nextQuestionAllowedAt - Date.now()) / 1000));
   }
